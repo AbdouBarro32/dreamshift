@@ -19,15 +19,18 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * The code inside an SMS, and which words name a sign-in code (ios SMSCode; both run web/sms.cases.json). The words are
- * data, web/sms.words.json (the app's asset, [init]; the unit tests read it from their resources), never this source.
+ * The code inside an SMS, and which words name a sign-in code (ios SMSCode; both run web/sms.cases.json). The words and
+ * currency codes are data, web/sms.words.json (the app's asset, [init]; the unit tests read it from their resources),
+ * never this source; without the file nothing is found, like on the iPhone.
  *
- * The rule reads the text with every decimal digit of any script as 0–9, every space or line break as one space, a word
- * break between a small and a capital letter ("smsTAN") and the words of a code that is no sign-in code ("promo code")
- * left out. A code is 4–8 digits (also "123 456" / "123-456") that is no date, time, decimal, phone number, percentage,
- * number after # or masked card or account end (XX4321, **** 4321), and no amount (next to a currency sign or a
- * currency code: 1500 HNL, INR 1500). The first one after a code word wins; else one right after a colon; else the
- * first one; one right before a colon ("Order 123456:") comes last.
+ * The rule reads the text with every decimal digit of any script as 0–9, every space or line break as one space and a
+ * word break inside glued words ("smsTAN", "OTPInput"); in an SMS a veto word ("promo code") and the code word right
+ * after it are left out. A candidate is 4–8 digits (also "123 456" / "123-456") that is no date, time, decimal, phone
+ * number, percentage, number after # or masked card or account end (XX4321, **** 4321), and no amount (next to a
+ * currency sign or a currency code: 1500 HNL, INR 1500). Each code word takes the candidate nearest to it, before or
+ * after (after on a tie); the first such candidate wins (one right before a colon only when no other was taken), else
+ * one right after a colon, else the first one. One right before a colon ("Order 123456:") counts only when a code word
+ * took it.
  */
 object SmsCode {
     private const val NUM = """(\d{3,4}[ -]\d{3,4}|\d{4,8})"""
@@ -37,11 +40,11 @@ object SmsCode {
     )
     private val codeBefore = Regex("""(?<!\p{L})(\p{Lu}{3}) ?$""")
     private val codeAfter = Regex("""^ ?(\p{Lu}{3})(?!\p{L})""")
-    private val currencies by lazy { java.util.Currency.getAvailableCurrencies().map { it.currencyCode }.toSet() }
     private val space = Regex("""[\t\n\x0B\f\r\x{85}\p{Z}]+""")
+    private val acronym = Regex("""(\p{Lu})(\p{Lu}\p{Ll}{2})""")
     private val camel = Regex("""(\p{Ll})(\p{Lu})""")
 
-    private class Words(val code: Regex, val notCode: Regex)
+    private class Words(val field: Regex, val sms: Regex, val veto: Regex, val mask: Regex, val currencies: Set<String>)
     private var source: () -> String? = { SmsCode::class.java.classLoader?.getResourceAsStream("sms.words.json")?.use { it.bufferedReader().readText() } }
     @Volatile private var words: Words? = null
 
@@ -51,12 +54,14 @@ object SmsCode {
         synchronized(this) { source = { app.assets.open("sms.words.json").use { it.bufferedReader().readText() } }; words = null }
     }
 
-    private fun words(): Words = words ?: synchronized(this) {
-        words ?: run {
-            val o = Json.parseToJsonElement(source() ?: error("no sms.words.json")).jsonObject
-            fun re(key: String) = Regex(pattern(o[key]!!.jsonArray.map { it.jsonPrimitive.content }), RegexOption.IGNORE_CASE)
-            Words(re("code"), re("notCode")).also { words = it }
-        }
+    private fun words(): Words? = words ?: synchronized(this) {
+        words ?: runCatching {
+            val o = Json.parseToJsonElement(source()!!).jsonObject
+            fun list(key: String) = o[key]!!.jsonArray.map { it.jsonPrimitive.content }
+            fun re(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+            val sms = pattern(list("code") + list("smsCode"))
+            Words(re(pattern(list("code"))), re(sms), re(pattern(list("veto"))), re(pattern(list("veto")) + """(?:[^\p{L}\p{N}]{0,3}""" + sms + ")?"), list("currencies").toSet())
+        }.getOrNull()?.also { words = it }
     }
 
     /** A list of the word file as one pattern: whole words, `*` any letters, a space up to three other characters. */
@@ -69,31 +74,41 @@ object SmsCode {
         s.codePoints().forEach { c -> if (Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER.toInt()) append('0' + Character.digit(c, 10)) else appendCodePoint(c) }
     }
 
-    private fun read(text: String) = words().notCode.replace(camel.replace(digits(text).replace(space, " ").trim(' '), "$1 $2"), ";")
+    private fun read(text: String) = camel.replace(acronym.replace(digits(text).replace(space, " ").trim(' '), "$1 $2"), "$1 $2")
 
-    /** A field's words (its label, name, id, hint) name a sign-in code. */
-    fun names(label: String): Boolean = words().code.containsMatchIn(read(label))
+    /** A field's words (its label, name, id, hint) name a sign-in code: a code word and no veto word. */
+    fun names(label: String): Boolean = words()?.let { w -> read(label).let { w.field.containsMatchIn(it) && !w.veto.containsMatchIn(it) } } == true
+
+    /** A field's words name a code that is no sign-in code (a promo code, a captcha, a postal code). */
+    fun vetoed(label: String): Boolean = words()?.veto?.containsMatchIn(read(label)) == true
+
+    private class Num(val code: String, val start: Int, val end: Int, val colon: Int)
 
     fun extract(text: String): String? {
-        val t = read(text)
-        val ends = words().code.findAll(t).map { it.range.last + 1 }.toList()
-        var best: String? = null
-        var top = -1
-        var prev = 0
-        for (m in number.findAll(t)) {
+        val w = words() ?: return null
+        val t = w.mask.replace(read(text), ";")
+        val nums = number.findAll(t).mapNotNull { m ->
             val c = clean(m.groupValues[1])
-            if (c.length !in 4..8) continue
             val before = t.substring(0, m.range.first)
             val after = t.substring(m.range.last + 1)
-            if (listOfNotNull(codeBefore.find(before), codeAfter.find(after)).any { it.groupValues[1] in currencies }) continue
-            val score = when {
-                ends.any { it in prev..m.range.first } -> 3
-                before.trimEnd(' ').endsWith(":") -> 2
-                after.trimStart(' ').startsWith(":") -> 0
-                else -> 1
-            }
-            prev = m.range.last + 1
-            if (score > top) { best = c; top = score }
+            val amount = listOfNotNull(codeBefore.find(before), codeAfter.find(after)).any { it.groupValues[1] in w.currencies }
+            // 2: right after a colon, 0: right before one, 1: else.
+            val colon = if (before.trimEnd(' ').endsWith(":")) 2 else if (after.trimStart(' ').startsWith(":")) 0 else 1
+            if (c.length !in 4..8 || amount) null else Num(c, m.range.first, m.range.last + 1, colon)
+        }.toList()
+        val taken = mutableSetOf<Int>()
+        for (k in w.sms.findAll(t)) {
+            val a = nums.indexOfFirst { it.start > k.range.last }
+            val b = nums.indexOfLast { it.end <= k.range.first }
+            val toA = if (a < 0) Int.MAX_VALUE else nums[a].start - k.range.last - 1
+            val toB = if (b < 0) Int.MAX_VALUE else k.range.first - nums[b].end
+            if (a >= 0 && toA <= toB) taken += a else if (b >= 0) taken += b
+        }
+        var best: String? = null
+        var top = 0
+        nums.forEachIndexed { i, n ->
+            val score = if (i !in taken) n.colon else if (n.colon == 0) 3 else 4
+            if (score > top) { best = n.code; top = score }
         }
         return best
     }

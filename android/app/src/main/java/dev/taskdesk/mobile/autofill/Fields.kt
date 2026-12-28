@@ -37,8 +37,6 @@ data class Fields(
 
     companion object {
         private val USER_WORDS = listOf("user", "email", "e-mail", "login", "account", "benutzer", "identifier", "phone")
-        /** No login field at all. A one-time code field by its words: SmsCode.names, the one list (web/sms.words.json). */
-        private val SKIP_WORDS = listOf("search", "captcha")
 
         /**
          * What one text field is. `hints`: its autofill hints; `html`: the HTML input's attributes (type, autocomplete,
@@ -61,7 +59,9 @@ data class Fields(
             if (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) return Kind.PASSWORD
             val raw = words + " " + (html["name"] ?: "") + " " + (html["id"] ?: "")
             val w = raw.lowercase()
-            if (SKIP_WORDS.any { w.contains(it) }) return Kind.NONE
+            // No login field at all: a search box, or a code that is no sign-in code (promo, captcha, postal: the one
+            // list, web/sms.words.json, like a one-time code field by its words, SmsCode.names).
+            if (w.contains("search") || SmsCode.vetoed(raw)) return Kind.NONE
             if (w.contains("password") || w.contains("passwort") || w.contains("passwd")) return Kind.PASSWORD
             if (SmsCode.names(raw)) return Kind.OTP
             if (cls == InputType.TYPE_CLASS_TEXT && variation in setOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) return Kind.USERNAME

@@ -16,34 +16,48 @@ import UserNotifications
 // MARK: - The code inside a message
 
 /// The code inside an SMS (android vault/Sms.kt SmsCode; both run web/sms.cases.json). The words that name a sign-in
-/// code are data, web/sms.words.json (a resource of the app), never this source.
+/// code and the currency codes are data, web/sms.words.json (a resource of the app), never this source; without the
+/// file nothing is found, like on Android.
 ///
-/// The rule reads the text with every decimal digit of any script as 0–9, every space or line break as one space, a word
-/// break between a small and a capital letter ("smsTAN") and the words of a code that is no sign-in code ("promo code")
-/// left out. A code is 4–8 digits (also "123 456" / "123-456") that is no date, time, decimal, phone number, percentage,
-/// number after # or masked card or account end (XX4321, **** 4321), and no amount (next to a currency sign or a
-/// currency code: 1500 HNL, INR 1500). The first one after a code word wins; else one right after a colon; else the
-/// first one; one right before a colon ("Order 123456:") comes last.
+/// The rule reads the text with every decimal digit of any script as 0–9, every space or line break as one space and a
+/// word break inside glued words ("smsTAN", "OTPInput"); a veto word ("promo code") and the code word right after it
+/// are left out. A candidate is 4–8 digits (also "123 456" / "123-456") that is no date, time, decimal, phone number,
+/// percentage, number after # or masked card or account end (XX4321, **** 4321), and no amount (next to a currency sign
+/// or a currency code: 1500 HNL, INR 1500). Each code word takes the candidate nearest to it, before or after (after on
+/// a tie); the first such candidate wins (one right before a colon only when no other was taken), else one right after
+/// a colon, else the first one. One right before a colon ("Order 123456:") counts only when a code word took it.
 enum SMSCode {
     private static let number = try? NSRegularExpression(pattern: #"(?<![\d+#№])(?<!\d[ -])(?<!\d[.,:/])(?<!\p{Sc})(?<!\p{Sc} )(?<![xX*•]{2})(?<![xX*•]{2} )(\d{3,4}[ -]\d{3,4}|\d{4,8})(?!\d)(?![ -]\d)(?![.,:/]\d)(?! ?[%\p{Sc}])"#)
     private static let codeBefore = try? NSRegularExpression(pattern: #"(?<!\p{L})(\p{Lu}{3}) ?$"#)
     private static let codeAfter = try? NSRegularExpression(pattern: #"^ ?(\p{Lu}{3})(?!\p{L})"#)
-    private static let currencies = Set(Locale.Currency.isoCurrencies.map(\.identifier))
     private static let space = try? NSRegularExpression(pattern: #"[\t\n\x0B\f\r\x{85}\p{Z}]+"#)
+    private static let acronym = try? NSRegularExpression(pattern: #"(\p{Lu})(\p{Lu}\p{Ll}{2})"#)
     private static let camel = try? NSRegularExpression(pattern: #"(\p{Ll})(\p{Lu})"#)
 
-    private struct List: Decodable { var code: [String]; var notCode: [String] }
-    private static let words: (code: NSRegularExpression, notCode: NSRegularExpression)? = {
+    private struct List: Decodable { var code: [String]; var smsCode: [String]; var veto: [String]; var currencies: [String] }
+    private struct Words { var sms: NSRegularExpression; var mask: NSRegularExpression; var currencies: Set<String> }
+    private static let words: Words? = {
         guard let url = Bundle.main.url(forResource: "sms.words", withExtension: "json"),
-              let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode(List.self, from: data),
-              let code = try? NSRegularExpression(pattern: pattern(list.code), options: .caseInsensitive),
-              let notCode = try? NSRegularExpression(pattern: pattern(list.notCode), options: .caseInsensitive) else { return nil }
-        return (code, notCode)
+              let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode(List.self, from: data) else { return nil }
+        let sms = pattern(list.code + list.smsCode)
+        guard let smsRe = try? NSRegularExpression(pattern: sms, options: .caseInsensitive),
+              let mask = try? NSRegularExpression(pattern: pattern(list.veto) + #"(?:[^\p{L}\p{N}]{0,3}"# + sms + ")?", options: .caseInsensitive) else { return nil }
+        return Words(sms: smsRe, mask: mask, currencies: Set(list.currencies))
     }()
 
-    /// A list of the word file as one pattern: whole words, `*` any letters, a space up to three other characters.
+    /// One entry of the word file as a pattern: `*` any letters, a space up to three other characters.
+    private static func part(_ c: Character) -> String {
+        switch c {
+        case "*": return #"\p{L}*"#
+        case " ": return #"[^\p{L}\p{N}]{0,3}"#
+        default: return String(c)
+        }
+    }
+
+    /// A list of the word file as one pattern of whole words.
     private static func pattern(_ list: [String]) -> String {
-        "(?<!\\p{L})(?:" + list.map { entry in entry.map { c in c == "*" ? "\\p{L}*" : c == " " ? "[^\\p{L}\\p{N}]{0,3}" : String(c) }.joined() }.joined(separator: "|") + ")(?!\\p{L})"
+        let entries: [String] = list.map { entry in entry.map(part).joined() }
+        return #"(?<!\p{L})(?:"# + entries.joined(separator: "|") + #")(?!\p{L})"#
     }
 
     /// Every decimal digit of any script as 0–9.
@@ -61,34 +75,46 @@ enum SMSCode {
 
     private static func read(_ text: String) -> String {
         let t = replace(space, digits(text), " ").trimmingCharacters(in: CharacterSet(charactersIn: " "))
-        return replace(words?.notCode, replace(camel, t, "$1 $2"), ";")
+        return replace(camel, replace(acronym, t, "$1 $2"), "$1 $2")
     }
+
+    private struct Num { var code: String; var start: Int; var end: Int; var colon: Int }
 
     static func extract(_ text: String) -> String? {
         guard let number, let codeBefore, let codeAfter, let words else { return nil }
-        let t = read(text), ns = t as NSString
+        let t = replace(words.mask, read(text), ";"), ns = t as NSString
         let all = NSRange(location: 0, length: ns.length)
         func currency(_ re: NSRegularExpression, _ s: String) -> Bool {
             let n = s as NSString
             guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: n.length)) else { return false }
-            return currencies.contains(n.substring(with: m.range(at: 1)))
+            return words.currencies.contains(n.substring(with: m.range(at: 1)))
         }
-        let ends = words.code.matches(in: t, range: all).map { $0.range.location + $0.range.length }
-        var best: (code: String, score: Int)?
-        var prev = 0
+        let blank = CharacterSet(charactersIn: " ")
+        var nums: [Num] = []
         for m in number.matches(in: t, range: all) {
             let c = clean(ns.substring(with: m.range(at: 1)))
-            guard (4 ... 8).contains(c.count) else { continue }
             let before = ns.substring(to: m.range.location), after = ns.substring(from: m.range.location + m.range.length)
-            if currency(codeBefore, before) || currency(codeAfter, after) { continue }
-            let trim = CharacterSet(charactersIn: " ")
-            let score = ends.contains { (prev ... m.range.location).contains($0) } ? 3
-                : before.trimmingCharacters(in: trim).hasSuffix(":") ? 2
-                : after.trimmingCharacters(in: trim).hasPrefix(":") ? 0 : 1
-            prev = m.range.location + m.range.length
-            if score > (best?.score ?? -1) { best = (c, score) }
+            if !(4 ... 8).contains(c.count) || currency(codeBefore, before) || currency(codeAfter, after) { continue }
+            // 2: right after a colon, 0: right before one, 1: else.
+            var colon = 1
+            if before.trimmingCharacters(in: blank).hasSuffix(":") { colon = 2 } else if after.trimmingCharacters(in: blank).hasPrefix(":") { colon = 0 }
+            nums.append(Num(code: c, start: m.range.location, end: m.range.location + m.range.length, colon: colon))
         }
-        return best?.code
+        var taken = Set<Int>()
+        for k in words.sms.matches(in: t, range: all) {
+            let kEnd = k.range.location + k.range.length
+            let a = nums.firstIndex { $0.start >= kEnd }, b = nums.lastIndex { $0.end <= k.range.location }
+            let toA = a.map { nums[$0].start - kEnd } ?? Int.max, toB = b.map { k.range.location - nums[$0].end } ?? Int.max
+            if let a, toA <= toB { taken.insert(a) } else if let b { taken.insert(b) }
+        }
+        var best: String?
+        var top = 0
+        for (i, n) in nums.enumerated() {
+            var score = n.colon
+            if taken.contains(i) { score = n.colon == 0 ? 3 : 4 }
+            if score > top { best = n.code; top = score }
+        }
+        return best
     }
 
     /// A code as typed or found: its letters and digits (0–9).
