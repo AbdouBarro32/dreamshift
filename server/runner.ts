@@ -210,6 +210,9 @@ type TurnOutcome = {
   aborted: boolean;
   /** Codex reported a 401 (signed out) in its event stream: its stderr then holds only transport errors. */
   codexSignedOut?: boolean;
+  /** Claude Code's own reason a /compact wrote nothing (its status message's `compact_error`, "Not enough messages to
+   *  compact."): the compact error keeps it (compactFailedText). */
+  compactError?: string;
   googleVerification?: boolean;
   /** The turn could not start on its place (another machine's setup: the agent not installed or signed in there): no
    *  provider fault, so no usage limit, no provider retry and no move. */
@@ -5973,6 +5976,11 @@ export function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvent
     if (typeof md.post_tokens === 'number') updateTask(taskId, { contextUsed: md.post_tokens, contextUsedAt: Date.now() });
     return;
   }
+  // A /compact that failed says why in its status message's own fields (`compact_result`, `compact_error`).
+  if (m.type === 'system' && m.subtype === 'status' && m.compact_result === 'failed') {
+    outcome.compactError = m.compact_error ?? '';
+    return;
+  }
   if (m.type === 'rate_limit_event') {
     const info = m.rate_limit_info;
     if (ownAccount) noteRateLimit(info, account);
@@ -6091,8 +6099,6 @@ export function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvent
     if (m.subtype !== 'success') outcome.error = `The session ended with: ${m.subtype}`;
     else if (m.is_error) outcome.error = m.result || 'The session ended with an error.';
     else if (outcome.textRow) patchEvent(taskId, outcome.textRow, { phase: 'final_answer' });
-    // A local command's answer comes only as the result ("Not enough messages to compact."): the turn's last text.
-    if (m.subtype === 'success' && !m.is_error && !outcome.lastText && m.result) outcome.lastText = m.result;
     // Why, from the result's own fields; a turn that went on after an API error and ended well failed nowhere.
     if (m.subtype !== 'success' || m.is_error) outcome.failure = claudeResultFailure(m, outcome.error ?? '') ?? outcome.failure;
     else {
@@ -6271,7 +6277,7 @@ async function settleTurn(taskId: string, run: Run) {
   // The engine's own reason stays in the text when it gave one. Nothing to compact is no fault of Dreamshift: no bug
   // report, no Care row (TurnFailure.notABug).
   if (run.compactOnly && !run.compact && !outcome.error && !outcome.aborted && !outcome.limit && !sentNow) {
-    outcome.error = compactFailedText(getProvider(task.provider).name, outcome.lastText);
+    outcome.error = compactFailedText(getProvider(task.provider).name, outcome.compactError ?? outcome.lastText);
     outcome.failure = { kind: 'request', text: outcome.error, source: 'structured', code: 'compact', notABug: true };
   }
   // Messages that came after the session closed (or that it never read) start the next turn. Not after an error:
