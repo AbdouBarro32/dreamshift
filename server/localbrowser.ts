@@ -7,7 +7,8 @@
 //
 // The pages run in a sandbox: HTML and SVG come with `Content-Security-Policy: sandbox …` without allow-same-origin,
 // so their scripts run in an opaque origin and cannot reach Dreamshift's API, cookies or storage, though they are
-// served from Dreamshift's own address. A small script goes in first (`shimOf`): it gives the page a localStorage in
+// served from Dreamshift's own address. What they load comes only from this address or a few public libraries
+// (`pagePolicy`): a page may read the files next to it, so no picture, style, script or frame may carry them out. A small script goes in first (`shimOf`): it gives the page a localStorage in
 // memory (the sandbox has none, and many apps stop without it), tells the pane the page's title and address, and runs
 // the element picker when the pane asks (web/picker.ts, the same function the desktop app runs in its webview).
 // Markdown and plain text are turned into a page here, with no scripts at all. PDF, Word, Excel, PowerPoint and CSV
@@ -506,13 +507,33 @@ export function listPage(rel: string, names: { name: string; dir: boolean }[], s
   return page(rel || 'Files', `<h1>${esc(rel || 'Files')}</h1><ul class="files">${items || '<li>Empty</li>'}</ul>`, shim);
 }
 
-/** The sandbox of active pages; Markdown and text pages also get no scripts but the shim (by its hash would need
- *  the hash of each build, so the shim runs by `unsafe-inline` there and the page has no other script). */
-const SANDBOX =
-  "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock; " +
-  // Its scripts may read the folder's files, but send nothing out: fetches, sockets and forms only to this address.
-  // (Styles, fonts, pictures and scripts from a CDN still load, so mockups look right.)
-  "connect-src 'self' data: blob:; form-action 'self'";
+/** The public libraries a page may load scripts, styles, fonts and pictures from, so mockups look right. Only hosts
+ *  that serve published packages and fonts: a request there reaches no server the page's author can read. */
+export const PAGE_CDNS = ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com', 'https://esm.sh', 'https://cdn.tailwindcss.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://rsms.me', 'https://images.unsplash.com'].join(' ');
+
+/** What a page's own sandbox lets it load (`pagePolicy`). A page's scripts may read the folder's files, so everything
+ *  it loads (fetches, sockets, forms, frames, workers, media, and also pictures, styles, fonts and scripts, whose
+ *  address could carry a file's text) comes from this address, `data:`/`blob:` or `PAGE_CDNS` only; `default-src`
+ *  covers every kind not named. `outsideImages`: a Markdown page, whose only script is the shim (its file's HTML is
+ *  escaped), so its pictures may come from anywhere (badges in a README). */
+export function pagePolicy(outsideImages = false): string {
+  const own = "'self' data: blob:";
+  return [
+    'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock',
+    `default-src ${own}`,
+    // The shim runs by `unsafe-inline` (its hash changes with each build); pages bring inline scripts and eval too.
+    `script-src ${own} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${PAGE_CDNS}`,
+    `style-src ${own} 'unsafe-inline' ${PAGE_CDNS}`,
+    `font-src ${own} ${PAGE_CDNS}`,
+    `img-src ${own} ${outsideImages ? 'https:' : PAGE_CDNS}`,
+    `connect-src ${own}`,
+    `worker-src ${own}`,
+    "form-action 'self'",
+    "base-uri 'self'",
+  ].join('; ');
+}
+const SANDBOX = pagePolicy();
+const MARKDOWN_SANDBOX = pagePolicy(true);
 
 function headers(type: string, active: boolean): Record<string, string> {
   return {
@@ -522,7 +543,8 @@ function headers(type: string, active: boolean): Record<string, string> {
     'referrer-policy': 'no-referrer',
     // The sandboxed page has no origin of its own ("null"): its fetches of its own files are cross-origin.
     'access-control-allow-origin': '*',
-    ...(active ? { 'content-security-policy': SANDBOX } : {}),
+    // No lookups of names the page only mentions (a link's host could carry a file's text to a name server).
+    ...(active ? { 'content-security-policy': SANDBOX, 'x-dns-prefetch-control': 'off' } : {}),
   };
 }
 
@@ -579,9 +601,9 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
   }
   if (r.kind === 'missing') return void notFound();
   const shim = shimOf();
-  const send = (type: string, body: string) => {
+  const send = (type: string, body: string, csp = SANDBOX) => {
     const buf = Buffer.from(body);
-    res.writeHead(200, { ...headers(type, true), 'content-length': String(buf.length) });
+    res.writeHead(200, { ...headers(type, true), 'content-security-policy': csp, 'content-length': String(buf.length) });
     res.end(req.method === 'HEAD' ? undefined : buf);
   };
   if (r.kind === 'dir') {
@@ -655,7 +677,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
     } finally {
       fs.closeSync(r.fd);
     }
-    return send('text/html', MARKDOWN.has(ext) ? markdownPage(path.basename(r.file), text, shim) : textPage(path.basename(r.file), text, shim));
+    return MARKDOWN.has(ext) ? send('text/html', markdownPage(path.basename(r.file), text, shim), MARKDOWN_SANDBOX) : send('text/html', textPage(path.basename(r.file), text, shim));
   }
   return sendFile(req, res, r, shim);
 }
