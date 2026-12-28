@@ -173,6 +173,8 @@ export const DE_SERVER: Record<string, string> = {
   'Access to {what} until {time}, read only, approved': 'Zugriff auf {what} bis {time}, nur lesen, freigegeben',
   'Access to {what} until {time}, read and write, approved': 'Zugriff auf {what} bis {time}, lesen und schreiben, freigegeben',
   'Access to {what} denied': 'Zugriff auf {what} abgelehnt',
+  'Access to the computer ({scopes}) denied on the phone': 'Zugriff auf den Computer ({scopes}) auf dem Handy abgelehnt',
+  'Access to {what} failed: {error}': 'Zugriff auf {what} fehlgeschlagen: {error}',
   'Access to {what} ended on the phone': 'Zugriff auf {what} auf dem Handy beendet',
   'Access to {what} ended': 'Zugriff auf {what} beendet',
   'Access to {what} ended: {name} is no longer on the team': 'Zugriff auf {what} beendet: {name} ist nicht mehr im Team',

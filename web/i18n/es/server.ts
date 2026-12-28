@@ -158,6 +158,8 @@ export const ES_SERVER: Record<string, string> = {
   "Access to {what} until {time}, read only, approved": "Acceso a {what} hasta {time}, solo lectura, aprobado",
   "Access to {what} until {time}, read and write, approved": "Acceso a {what} hasta {time}, lectura y escritura, aprobado",
   "Access to {what} denied": "Acceso a {what} denegado",
+  "Access to the computer ({scopes}) denied on the phone": "Acceso al ordenador ({scopes}) denegado en el móvil",
+  "Access to {what} failed: {error}": "Acceso a {what} fallido: {error}",
   "Access to {what} ended on the phone": "Acceso a {what} finalizado en el móvil",
   "Access to {what} ended": "Acceso a {what} finalizado",
   "Access to {what} ended: {name} is no longer on the team": "Acceso a {what} finalizado: {name} ya no está en el equipo",

@@ -18,6 +18,8 @@
   "Access to the computer ({scopes}) until {time}, signed on the phone": "Accès à l’ordinateur ({scopes}) jusqu’à {time}, signé sur le téléphone",
   "Access to {connector}?": "Accès à {connector} ?",
   "Access to {what} denied": "Accès à {what} refusé",
+  "Access to the computer ({scopes}) denied on the phone": "Accès à l’ordinateur ({scopes}) refusé sur le téléphone",
+  "Access to {what} failed: {error}": "Échec de l’accès à {what} : {error}",
   "Access to {what} ended": "Accès à {what} terminé",
   "Access to {what} ended on the phone": "Accès à {what} terminé sur le téléphone",
   "Access to {what} ended: its level changed": "Accès à {what} terminé : son niveau a changé",

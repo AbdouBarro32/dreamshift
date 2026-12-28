@@ -14,7 +14,7 @@ import { createECDH } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 // The person's gateway: what Dreamshift hands it (the approval's credential) and the calls.
-type Seen = { url: string; body: Record<string, unknown> & { method?: string; cred?: { minted?: { accessToken: string; account?: string }; keys?: Record<string, string>; def?: string } } };
+type Seen = { url: string; headers: http.IncomingHttpHeaders; body: Record<string, unknown> & { method?: string; cred?: { minted?: { accessToken: string; account?: string }; keys?: Record<string, string>; def?: string } } };
 const seen: Seen[] = [];
 let restarted = false;
 /** The gateway says the approval's access token ends (kit/lib/gateway.mjs MINT_NEEDED), once. */
@@ -24,7 +24,7 @@ const gw = http.createServer((req, res) => {
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
-    seen.push({ url: req.url ?? '', body });
+    seen.push({ url: req.url ?? '', headers: req.headers, body });
     res.writeHead(200, { 'content-type': 'application/json' });
     if (req.url?.endsWith('/grant')) return res.end('{"ok":true}');
     // A gateway that restarted has lost the credential: it says so once (kit/lib/gateway.mjs CRED_MISSING).
@@ -368,6 +368,7 @@ test('a level change while a call waits ends the wait with its text, and the cal
   v.setKitAsk('ann', 'gmail', false);
   assert.match(JSON.stringify(await call), /ann changed the level of gmail, so this request closed without a decision/);
   assert.deepEqual(await search(waits.id, 2), { jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: 'ran' }] } });
+  assert.equal(seen.findLast((x) => x.body.method === 'tools/call')!.headers['x-taskdesk-grant'], undefined, 'by the new level, without an approval');
   await until('the message', () => told(later.id).length > 0, 5000);
   assert.equal(told(later.id).length, 1);
   assert.match(told(later.id)[0], /changed the level of gmail/);
