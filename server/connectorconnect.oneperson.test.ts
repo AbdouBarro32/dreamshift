@@ -16,7 +16,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-connect-one-'));
 fs.writeFileSync(path.join(home, 'claude'), '#!/bin/sh\n', { mode: 0o755 }); // no Claude CLI needed
 Object.assign(process.env, { HOME: home, TASKDESK_KIT_HOME: path.join(home, 'kit'), TASKDESK_KIT_SECRETS: 'file', PATH: `${home}:${process.env.PATH}` });
 
-test('one person: a connector that waits for its key or its sign-in is not connected, and Connect finishes it', async () => {
+test('one person: a connector that waits for its key or its sign-in is not connected, and Connect finishes the key', async () => {
   const { Router } = await import('./routes/router.ts');
   const router = new Router();
   (await import('./routes/connectorcatalog.ts')).register(router);

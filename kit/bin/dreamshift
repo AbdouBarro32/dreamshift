@@ -411,9 +411,11 @@ async function main() {
       const registered = readJson(path.join(HOME, '.claude.json'), {}).mcpServers ?? {}
       if (flag('--json')) {
         // For tools (Dreamshift): offline, names and states only, never a key. signedIn: false for a connector whose
-        // sign-in on this machine is not there (registered all the same, so /mcp can still sign it in).
+        // sign-in on this machine is not there (registered all the same, so /mcp can still sign it in); a Google
+        // sign-in past its maximum age ends here, as in gateway status.
         const all = loadConnectors()
-        const logins = loginsOf(Object.keys(all))
+        let read
+        const logins = () => (read ??= loginsOf(Object.keys(all)))
         const list = Object.entries(all).sort(([a], [b]) => a.localeCompare(b)).map(([name, c]) => {
           const { state, waitsFor } = connectorState(c, !!registered[name])
           const signedIn = signedInHere(name, c, logins)

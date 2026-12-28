@@ -106,7 +106,7 @@ export function register(name, c, { keepLogins = false } = {}) {
   // A protected connector (lib/protected.mjs) is never in ~/.claude.json: Dreamshift hands it to a task's session
   // itself, and only through an approval on the person's iPhone. One at "Never for agents" is not there either, nor
   // one at "Asks you": Dreamshift hands that to a task's session through its approval endpoint (server/vaultmcp.ts).
-  if (c.protected || offForAgents(c) || asksFirst(c)) {
+  if (keptOutOfClaude(c)) {
     if (have) tryRun('claude', ['mcp', 'remove', name, '-s', 'user'])
     return false
   }
@@ -475,6 +475,8 @@ export const LEVELS = ['free', 'approval', 'never']
 export const offForAgents = c => c?.level === 'never'
 /** "Asks you" for a connector whose key or sign-in the kit keeps (a protected one asks by its nature). */
 export const asksFirst = c => c?.level === 'approval' && !c.protected
+/** Never in ~/.claude.json on purpose (register): protected, "Never for agents" or "Asks you". */
+const keptOutOfClaude = c => c.protected || offForAgents(c) || asksFirst(c)
 
 /** A connector's state, one rule for `taskdesk list` (its --json `state`) and `taskdesk doctor`: off (Never for
  *  agents), waiting (for a key or a tool), asks (Asks you), registered or not registered (in ~/.claude.json). */
@@ -486,14 +488,15 @@ export function connectorState(c, registered) {
 }
 
 /** Whether a connector that signs in on this machine has its sign-in: a Google or Microsoft account by its token file
- *  (lib/signin.mjs), a remote server that signs in with OAuth by Claude Code's login (`logins`: loginsOf). Undefined
- *  for the rest: keys, local programs, open servers and the gateway's sign-ins (its own status says those). */
+ *  (lib/signin.mjs), a remote server that signs in with OAuth by Claude Code's login (`logins()`: loginsOf, read only
+ *  when one needs it). Undefined for the rest: keys, local programs, open servers, connectors kept out of Claude Code on
+ *  purpose and the gateway's sign-ins (its own status says those). */
 export function signedInHere(name, c, logins) {
-  if (viaGateway(c)) return undefined
+  if (viaGateway(c) || keptOutOfClaude(c)) return undefined
   const account = signinState(name, c) ?? ms365SigninState(name, c)
   if (account) return account.signedIn
   if (c.type === 'stdio' || secretsOf(c).length || c.login === 'open') return undefined
-  return Object.keys(logins).some(k => k.startsWith(`${name}|`))
+  return Object.keys(logins()).some(k => k.startsWith(`${name}|`))
 }
 
 /** Sets a connector's level and registers it again (or takes it out of Claude Code). Returns the new level. */
