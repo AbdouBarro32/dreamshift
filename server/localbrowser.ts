@@ -8,7 +8,8 @@
 // The pages run in a sandbox: HTML and SVG come with `Content-Security-Policy: sandbox …` without allow-same-origin,
 // so their scripts run in an opaque origin and cannot reach Dreamshift's API, cookies or storage, though they are
 // served from Dreamshift's own address. What they load comes only from this address or a few public libraries
-// (`pagePolicy`): a page may read the files next to it, so no picture, style, script or frame may carry them out. A small script goes in first (`shimOf`): it gives the page a localStorage in
+// (`pagePolicy`): a page may read the files next to it, so no picture, style, script or frame of it reaches another host.
+// (A page that navigates itself to another address, and WebRTC, are beyond what a page's policy can stop.) A small script goes in first (`shimOf`): it gives the page a localStorage in
 // memory (the sandbox has none, and many apps stop without it), tells the pane the page's title and address, and runs
 // the element picker when the pane asks (web/picker.ts, the same function the desktop app runs in its webview).
 // Markdown and plain text are turned into a page here, with no scripts at all. PDF, Word, Excel, PowerPoint and CSV
@@ -507,25 +508,26 @@ export function listPage(rel: string, names: { name: string; dir: boolean }[], s
   return page(rel || 'Files', `<h1>${esc(rel || 'Files')}</h1><ul class="files">${items || '<li>Empty</li>'}</ul>`, shim);
 }
 
-/** The public libraries a page may load scripts, styles, fonts and pictures from, so mockups look right. Only hosts
- *  that serve published packages and fonts: a request there reaches no server the page's author can read. */
-export const PAGE_CDNS = ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com', 'https://esm.sh', 'https://cdn.tailwindcss.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://rsms.me', 'https://images.unsplash.com'].join(' ');
+/** The public libraries a page may load scripts, styles, fonts and pictures from, so mockups keep their CDN look.
+ *  Only hosts that serve published packages and fonts and fetch nothing else on a page's behalf (no image proxy that
+ *  takes any address: such a host would carry a file's text to wherever that address points). */
+export const PAGE_CDNS = ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com', 'https://cdn.tailwindcss.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://rsms.me'].join(' ');
 
-/** What a page's own sandbox lets it load (`pagePolicy`). A page's scripts may read the folder's files, so everything
- *  it loads (fetches, sockets, forms, frames, workers, media, and also pictures, styles, fonts and scripts, whose
- *  address could carry a file's text) comes from this address, `data:`/`blob:` or `PAGE_CDNS` only; `default-src`
- *  covers every kind not named. `outsideImages`: a Markdown page, whose only script is the shim (its file's HTML is
- *  escaped), so its pictures may come from anywhere (badges in a README). */
-export function pagePolicy(outsideImages = false): string {
+/** What a page's sandbox lets it load. A page's scripts may read the folder's files, so everything it loads
+ *  (fetches, sockets, forms, frames, workers, media, and also pictures, styles, fonts and scripts, whose address could
+ *  carry a file's text) comes from this address, `data:`/`blob:` or `PAGE_CDNS` only; `default-src` covers every
+ *  kind not named. `shimHash`: a page made here (Markdown, text, a folder's list, a player), whose only script is the
+ *  shim, allowed by its hash: nothing else runs there (no inline script, no `javascript:` link), so its pictures may
+ *  come from anywhere (badges in a README). Not covered by any policy: a page navigating itself away and WebRTC. */
+export function pagePolicy(shimHash?: string): string {
   const own = "'self' data: blob:";
   return [
     'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock',
     `default-src ${own}`,
-    // The shim runs by `unsafe-inline` (its hash changes with each build); pages bring inline scripts and eval too.
-    `script-src ${own} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${PAGE_CDNS}`,
+    shimHash ? `script-src '${shimHash}'` : `script-src ${own} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${PAGE_CDNS}`,
     `style-src ${own} 'unsafe-inline' ${PAGE_CDNS}`,
     `font-src ${own} ${PAGE_CDNS}`,
-    `img-src ${own} ${outsideImages ? 'https:' : PAGE_CDNS}`,
+    `img-src ${own} ${shimHash ? 'https:' : PAGE_CDNS}`,
     `connect-src ${own}`,
     `worker-src ${own}`,
     "form-action 'self'",
@@ -533,7 +535,15 @@ export function pagePolicy(outsideImages = false): string {
   ].join('; ');
 }
 const SANDBOX = pagePolicy();
-const MARKDOWN_SANDBOX = pagePolicy(true);
+let madeSandbox = '';
+/** The policy of a page made here: the shim by its hash (`shimOf` is the same for the life of the process). */
+export function madePagePolicy(): string {
+  if (!madeSandbox) {
+    const js = /^<script>([\s\S]*)<\/script>$/.exec(shimOf())![1]!;
+    madeSandbox = pagePolicy(`sha256-${crypto.createHash('sha256').update(js).digest('base64')}`);
+  }
+  return madeSandbox;
+}
 
 function headers(type: string, active: boolean): Record<string, string> {
   return {
@@ -628,7 +638,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
     } catch {
       // unreadable: an empty list
     }
-    return send('text/html', listPage(r.rel.replace(/\/$/, ''), names, shim));
+    return send('text/html', listPage(r.rel.replace(/\/$/, ''), names, shim), madePagePolicy());
   }
   const ext = path.extname(r.file).toLowerCase();
   const dest = req.headers['sec-fetch-dest'];
@@ -664,7 +674,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
   const media = MEDIA_KIND[ext];
   if (media && url.searchParams.get('raw') !== '1' && (!dest || dest === 'iframe' || dest === 'document')) {
     fs.closeSync(r.fd);
-    return send('text/html', mediaPage(path.basename(r.file), media, shim, !r.rel));
+    return send('text/html', mediaPage(path.basename(r.file), media, shim, !r.rel), madePagePolicy());
   }
   // Code and text as a readable page when opened as a page; ?raw=1 and a page's own fetch get the file itself.
   if (url.searchParams.get('raw') !== '1' && (MARKDOWN.has(ext) || TEXT.has(ext)) && r.size <= MAX_RENDER && (!dest || dest === 'iframe' || dest === 'document')) {
@@ -677,7 +687,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
     } finally {
       fs.closeSync(r.fd);
     }
-    return MARKDOWN.has(ext) ? send('text/html', markdownPage(path.basename(r.file), text, shim), MARKDOWN_SANDBOX) : send('text/html', textPage(path.basename(r.file), text, shim));
+    return send('text/html', MARKDOWN.has(ext) ? markdownPage(path.basename(r.file), text, shim) : textPage(path.basename(r.file), text, shim), madePagePolicy());
   }
   return sendFile(req, res, r, shim);
 }
