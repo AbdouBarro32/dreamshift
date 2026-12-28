@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolve } from './catalog.mjs'
+import { clientSecretKey } from './letters.mjs'
 import { FOREIGN_KEY_PREFIX, allManifests, builtinManifests, connectorFrom, isManifestRef, loadManifestRef, madeFrom, manifestOf, strayKeysText, up } from './manifest.mjs'
 import { providerOf } from './providers/index.mjs'
 import { ms365Paths } from './providers/microsoft.mjs'
@@ -183,7 +184,7 @@ const bareUrl = u => (u ?? '').replace(/\/+$/, '')
  * plan: says what it would need and saves nothing: { name, kind, keys, vars, missing: { keys, vars } }.
  * details: returns { name, kind, waitsFor } instead of the name.
  */
-export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey, level, vars = {}, plan = false, details = false, noPrompt = false, quiet = false } = {}) {
+export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey: clientSecretKeyName, level, vars = {}, plan = false, details = false, noPrompt = false, quiet = false } = {}) {
   const log = msg => quiet || plan || console.log(msg)
   if (level !== undefined && !LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(', ')}`)
   // A second (third, …) login to the same service: its own instance "<service>-<account>",
@@ -268,8 +269,9 @@ export async function addConnector(input, { name: wanted, account, email, client
   // An OAuth app of your own (the service does not let apps register): its id here, its secret by key name.
   if (clientId) {
     if (c.type === 'stdio' || secretsOf(c).length) throw new Error('--client-id: only for a connector with a browser login')
-    if (clientSecretKey && (!/^[A-Z][A-Z0-9_]*$/.test(clientSecretKey) || ['HOME', 'PATH', 'TASKDESK_KIT_HOME'].includes(clientSecretKey))) throw new Error('--client-secret-key: a key name like ZOOM_OAUTH_CLIENT_SECRET')
-    c.oauthClient = { id: clientId, ...(clientSecretKey ? { secret: `\${${clientSecretKey}}` } : {}) }
+    // Only the connector's own key: the secret goes to the connector's token endpoint, so it is never another key.
+    if (clientSecretKeyName && clientSecretKeyName !== clientSecretKey(name)) throw new Error(`--client-secret-key: ${clientSecretKey(name)}, this connector's own (store the app's secret under that name)`)
+    c.oauthClient = { id: clientId, ...(clientSecretKeyName ? { secret: `\${${clientSecretKeyName}}` } : {}) }
   }
   for (const k of ['env', 'headers']) if (c[k] && !Object.keys(c[k]).length) delete c[k]
   // A level from the start (`protect move`: "Asks you"), so it is never registered for sessions in between.

@@ -35,3 +35,11 @@ export const accountName = s =>
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
+
+/** The key an own OAuth app's client secret is kept under for the connector `name` (`taskdesk add --client-secret-key`,
+ *  the web's Connect, the agent's brief): <NAME>_CLIENT_SECRET, a second account's name with its suffix (linear-acme:
+ *  LINEAR_ACME_CLIENT_SECRET). The only key `add` takes for it: the secret goes to the connector's token endpoint. */
+export function clientSecretKey(name) {
+  const base = String(name).toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+  return `${/^[A-Z]/.test(base) ? '' : 'MCP_'}${base}_CLIENT_SECRET`.slice(0, 100)
+}

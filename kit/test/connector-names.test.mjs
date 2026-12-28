@@ -57,3 +57,26 @@ test('a plain name stays unquoted in the helper, and a saved odd name is quoted 
   spawnSync('/bin/sh', ['-c', reg[odd].headersHelper], { env: process.env, encoding: 'utf8' })
   assert.equal(fs.existsSync(path.join(root, 'pwned')), false)
 })
+
+test('an own OAuth app keeps its secret only under the connector\'s own key, never another key', async () => {
+  const http = await import('node:http')
+  const srv = http.createServer((req, res) => res.writeHead(401, { 'www-authenticate': 'Bearer' }).end())
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${srv.address().port}/mcp`
+  try {
+    saveConnectors({})
+    for (const other of ['GITHUB_TOKEN', 'LINEAR_API_KEY', 'ACME_OAUTH_CLIENT_SECRET', 'OTHER_CLIENT_SECRET'])
+      await assert.rejects(addConnector(url, { name: 'acme', clientId: 'app', clientSecretKey: other, noPrompt: true, quiet: true }), /--client-secret-key: ACME_CLIENT_SECRET, this connector's own/, other)
+    assert.deepEqual(loadConnectors(), {})
+    await addConnector(url, { name: 'acme', clientId: 'app', clientSecretKey: 'ACME_CLIENT_SECRET', noPrompt: true, quiet: true })
+    assert.deepEqual(loadConnectors().acme.oauthClient, { id: 'app', secret: '${ACME_CLIENT_SECRET}' })
+    // A second account: its name, its key.
+    await addConnector(url, { account: 'work', name: 'acme-work', clientId: 'app2', clientSecretKey: 'ACME_WORK_CLIENT_SECRET', noPrompt: true, quiet: true })
+    assert.equal(loadConnectors()['acme-work'].oauthClient.secret, '${ACME_WORK_CLIENT_SECRET}')
+    // Without a secret (an app that has none) as before.
+    await addConnector(url, { name: 'plain', clientId: 'app3', noPrompt: true, quiet: true })
+    assert.deepEqual(loadConnectors().plain.oauthClient, { id: 'app3' })
+  } finally {
+    srv.close()
+  }
+})

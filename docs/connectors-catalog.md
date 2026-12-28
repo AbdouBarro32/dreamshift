@@ -258,7 +258,8 @@ Details of the server (`server/routes/connectorcatalog.ts`):
 - Connect also takes `app` and `redirect` (as `POST /api/logins/login`). Missing values: 400
   `{ error, plan: { name, kind, keys, vars, missing }, missing: { keys, vars, clientId? } }` (`clientId: true` for an
   `oauth-app` without one). Only key and var names of the plan are taken. The client secret is stored as
-  `<NAME>_CLIENT_SECRET` and handed to `add` as `--client-secret-key`. `next: "signin"` comes with `url` (and
+  `<NAME>_CLIENT_SECRET` and handed to `add` as `--client-secret-key`, the only key `add` takes for it
+  (`clientSecretKey` in `kit/lib/letters.mjs`, also what the agent's brief names). `next: "signin"` comes with `url` (and
   `loopback`, `callbackScheme` like the login route), or `device: "microsoft" | "github"` (the app starts that sign-in
   as today), or `error` when the sign-in cannot start (the connector is added either way); on a computer for one
   person with `command`, the kit's sign-in command for a terminal of the app.
