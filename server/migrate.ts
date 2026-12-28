@@ -122,8 +122,12 @@ export function markLocalOnboarded(now = Date.now()): boolean {
   state.localOnboarded = now;
   writeState(state);
   if (getSettings(null).onboardedAt) return false;
-  // Chats of its own: not the Bots and quiet runs Dreamshift may start by itself.
+  // Chats of its own: Bots and quiet runs (the nightly care) do not count.
   if (!listTasks().some((t) => !t.bot && !t.quiet)) return false;
-  saveSettings({ onboardedAt: now }, null);
+  saveSettings({ onboardedAt: now, brandRevealed: true }, null);
   return true;
 }
+
+/** Whether `onboardedAt` is only this mark (no welcome tour ran): a move to a new server then runs the server's own
+ *  tour (routes/joinhandover.ts). Remove with `markLocalOnboarded`. */
+export const onlyLocalMark = (onboardedAt: number | null) => onboardedAt !== null && readState().localOnboarded === onboardedAt;

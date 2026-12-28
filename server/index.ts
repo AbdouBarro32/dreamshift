@@ -842,7 +842,13 @@ try {
 // Tasks from before the one Undo record (store.ts `undo`) move their old fields into it.
 migrateUndoFields();
 // A computer that already ran Dreamshift on its own (chats, no finished tour) opens its chats, not the server setup (#7567).
-if (!DEMO) markLocalOnboarded();
+if (!DEMO) {
+  try {
+    markLocalOnboarded();
+  } catch (e) {
+    console.error(`migrate: ${(e as Error).message}`);
+  }
+}
 
 // Mac mode: what tasks left behind ends; sessions left from the last run end before recover() resumes them (cleanup.ts).
 if (!isServer() && !DEMO) await startCleanup();
