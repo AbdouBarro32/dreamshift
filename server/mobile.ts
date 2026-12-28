@@ -1153,14 +1153,31 @@ export function listenPhone(loop: http.Server, bind: { fd: number | null }, port
   else loop.listen(port, '127.0.0.1', onListening);
 }
 
+/**
+ * No phone listener here, but systemd holds its port for the service (deploy/taskdesk-phone.socket): answer 503 on it,
+ * so a connection is closed at once instead of waiting forever. Exported for tests.
+ */
+export function refusePhone(bind: { fd: number | null }): http.Server | null {
+  if (bind.fd === null) return null;
+  const loop = http.createServer((_req, res) => res.writeHead(503, { 'content-type': 'text/plain', connection: 'close' }).end('No phone listener on this server\n'));
+  loop.on('upgrade', (_req, socket) => socket.destroy());
+  loop.on('error', (err) => console.error(`Phone port (systemd socket): ${err.message}`));
+  loop.listen({ fd: bind.fd });
+  return loop;
+}
+
 export function startMobile(api: ApiHandler, media: Handler, liveView?: LiveViewUpgrade) {
   if (!phoneListenerWanted()) {
     if (process.env.TASKDESK_MOBILE !== '0') console.log(`No phone listener: a second instance (TASKDESK_PORT=${process.env.TASKDESK_PORT}); set TASKDESK_MOBILE_PORT for one`);
+    refusePhone(phoneBind(systemdFds()));
     return;
   }
   // The Dreamshift network (mesh.ts) is the phone's only way in: its node is userspace (no address on this machine), and
   // its `serve` forwards the phone port to 127.0.0.1. Without it (a computer, a server without the network): no phone.
-  if (!meshConfig()) return;
+  if (!meshConfig()) {
+    refusePhone(phoneBind(systemdFds()));
+    return;
+  }
   // Make the tokens now, the pairing script reads them. Single-user: the shared one. Multiplayer: one per person
   // (people.json is read once at startup, so a new person gets theirs on the next restart).
   if (isMultiplayer()) ensureMobileTokens();

@@ -17,7 +17,7 @@ After=network-online.target docker.service taskdesk-browser.service taskdesk.soc
 Wants=network-online.target taskdesk-browser.service
 # Its port, held by systemd also while it restarts (deploy/taskdesk.socket); without it (it failed) the service binds the port itself.
 # The phone listener's port the same way (deploy/taskdesk-phone.socket); without it the service binds that port itself
-# and stops when another process holds it (server/mobile.ts).
+# and logs who holds it when another process does (server/mobile.ts).
 Wants=taskdesk.socket taskdesk-phone.socket
 
 [Service]

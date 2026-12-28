@@ -73,7 +73,9 @@ td_roots
 UNIT=/etc/systemd/system/taskdesk.service
 DROPIN=/etc/systemd/system/taskdesk.service.d/multiplayer.conf
 PORT="${TASKDESK_PORT:-5270}"
-PHONE_PORT="${TASKDESK_MOBILE_PORT:-5272}"
+# The phone port: from this shell, else from the env file (what the service and scripts/server/mesh.sh read), else 5272.
+PHONE_PORT="${TASKDESK_MOBILE_PORT:-$([ -r "$ENV_FILE" ] && sed -n 's/^TASKDESK_MOBILE_PORT=["'"'"']\{0,1\}\([0-9]*\).*/\1/p' "$ENV_FILE" | tail -n 1)}"
+case "$PHONE_PORT" in '' | *[!0-9]*) PHONE_PORT=5272 ;; esac
 NODE_MAJOR=22
 export DEBIAN_FRONTEND=noninteractive
 # Ubuntu's needrestart would list services after every apt run; the unit is restarted below anyway.
@@ -924,7 +926,7 @@ if systemd_up; then
   if [ "$sock_changed" = 1 ] || ! systemctl is-active --quiet taskdesk.socket || ! systemctl is-active --quiet taskdesk-phone.socket; then
     systemctl stop taskdesk taskdesk.socket taskdesk-phone.socket
     systemctl start taskdesk.socket && ok "taskdesk.socket holds 127.0.0.1:$PORT" || warn "taskdesk.socket could not take 127.0.0.1:$PORT: journalctl -u taskdesk.socket -n 30"
-    # Another process on the phone port: the service binds it itself, and with the Dreamshift network it stops (mobile.ts).
+    # Another process on the phone port: the service binds it itself and logs who holds it (mobile.ts).
     systemctl start taskdesk-phone.socket && ok "taskdesk-phone.socket holds 127.0.0.1:$PHONE_PORT" || warn "taskdesk-phone.socket could not take 127.0.0.1:$PHONE_PORT (another process holds it?): ss -ltnpe 'sport = :$PHONE_PORT', journalctl -u taskdesk-phone.socket -n 30"
     restart=1
   fi
