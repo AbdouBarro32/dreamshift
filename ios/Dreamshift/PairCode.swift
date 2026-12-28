@@ -147,10 +147,8 @@ struct TypeCodeView: View {
             field(tr("Code"), "ABCD-EFGH-JKMN", text: $code, keyboard: .asciiCapable, caps: .characters) // i18n-ignore: a code's form
                 .submitLabel(.go).onSubmit(go)
             if let problem { Text(problem).font(.footnote).foregroundStyle(Palette.danger).textSelection(.enabled) }
-            Button(action: go) {
-                if busy { ProgressView() } else { Text(tr("Connect")) }
-            }
-            .buttonStyle(.borderedProminent)
+            Button(action: go) { Text(tr("Connect")).shimmer(busy) }
+                .buttonStyle(InkButtonStyle())
             .disabled(!enabled || busy || blank(address) || blank(code))
         }
     }
