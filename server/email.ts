@@ -327,8 +327,14 @@ export function resultClauses(h: string): string[][] {
  * by the sender. iCloud and Fastmail write others (bimi, arc, x-csa) above their verdict.
  */
 export function senderVerified(headers: string[], from: string, trusted: string[]): boolean {
+  return senderPasses(headers, from, trusted).size > 0;
+}
+
+/** Which of the provider's checks confirmed the From domain (`senderVerified`'s rule): dmarc, dkim, spf; none: empty. */
+export function senderPasses(headers: string[], from: string, trusted: string[]): Set<'dmarc' | 'dkim' | 'spf'> {
+  const passed = new Set<'dmarc' | 'dkim' | 'spf'>();
   const d = domainOf(from);
-  if (!d || !trusted.length) return false;
+  if (!d || !trusted.length) return passed;
   const under = (x: string, base: string) => x === base || x.endsWith(`.${base}`);
   const sameOrSub = (x: string) => x.includes('.') && d.includes('.') && (under(x, d) || under(d, x));
   for (const raw of headers) {
@@ -347,14 +353,36 @@ export function senderVerified(headers: string[], from: string, trusted: string[
         const dom = w.slice(k.length + 1).replace(/^"(.*)"$/, '$1').replace(/^.*@/, '');
         return /^[a-z0-9.-]+$/.test(dom) ? dom : '';
       };
-      if (result === 'dmarc=pass' && sameOrSub(prop('header.from') ?? '')) return true;
-      if (result === 'dkim=pass' && sameOrSub(prop('header.d') ?? prop('header.i') ?? '')) return true;
-      if (result === 'spf=pass' && sameOrSub(prop('smtp.mailfrom') ?? '')) return true;
+      if (result === 'dmarc=pass' && sameOrSub(prop('header.from') ?? '')) passed.add('dmarc');
+      if (result === 'dkim=pass' && sameOrSub(prop('header.d') ?? prop('header.i') ?? '')) passed.add('dkim');
+      if (result === 'spf=pass' && sameOrSub(prop('smtp.mailfrom') ?? '')) passed.add('spf');
     }
-    // Checks on first trusted header did not confirm the sender. headers further down cannot overrule it.
-    return false;
+    // Only the first trusted header with a verdict counts: headers further down cannot add to it.
+    return passed;
   }
-  return false;
+  return passed;
+}
+
+/**
+ * Whether the agent's `address` is in a To or Cc this confirmation stands for. With the provider's spf=pass for the
+ * From domain the mail came from that domain's own servers now, so its To and Cc are the sender's. Confirmed by a
+ * signature alone (dkim, or dmarc through it), a mail may have been sent to someone else and delivered here again
+ * with its To changed or a Cc added, unless the signature covers them: then To or Cc count only when every DKIM
+ * signature of the From domain names it in `h=` (one that names Cc also signs that the mail had none). Headers alone.
+ */
+export function addressedTo(mail: Pick<ParsedMail, 'headerLines' | 'from' | 'to' | 'cc'>, address: string | null, spf: boolean): boolean {
+  if (!address) return false;
+  const from = lower(mail.from?.value[0]?.address ?? '');
+  const own = from.includes('@') ? baseDomain(from.slice(from.lastIndexOf('@') + 1)) : '';
+  const tag = (v: string, t: string) => new RegExp(`(?:^|;)\\s*${t}\\s*=([^;]*)`).exec(v)?.[1] ?? '';
+  const signed = (mail.headerLines ?? [])
+    .filter((l) => l.key === 'dkim-signature')
+    .map((l) => l.line.replace(/^[^:]*:/, '').replace(/\r?\n(?=[ \t])/g, ''))
+    .filter((v) => own && baseDomain(tag(v, 'd').replace(/\s+/g, '')) === own)
+    .map((v) => new Set(tag(v, 'h').split(':').map((x) => x.trim().toLowerCase())));
+  const counts = (k: 'to' | 'cc') => spf || (signed.length > 0 && signed.every((h) => h.has(k)));
+  const list = (k: 'to' | 'cc') => ([] as { value: { address?: string }[] }[]).concat(mail[k] ?? []).flatMap((a) => a.value.map((v) => bare(v.address ?? '')));
+  return (['to', 'cc'] as const).some((k) => counts(k) && list(k).includes(bare(address)));
 }
 
 /** Mail no person wrote: auto-replies, lists, bounces. Never answered, so two robots cannot mail each other forever. */
@@ -746,12 +774,14 @@ function unread(person: string | null): null {
 }
 
 /** Whether the provider confirmed this sender (Authentication-Results), and it is not the agent's own address. */
-function confirmed(person: string | null, mail: Pick<ParsedMail, 'headers'>, from: string): boolean {
+function confirmed(person: string | null, mail: Pick<ParsedMail, 'headers' | 'headerLines' | 'from' | 'to' | 'cc'>, from: string): boolean {
   const cfg = files.read(person);
   if (from === cfg.address) return false;
   const results = ([] as unknown[]).concat(mail.headers.get('authentication-results') ?? []).filter((x): x is string => typeof x === 'string');
   const sec = files.secret(person);
-  return senderVerified(results, from, sec?.authserv ?? (sec ? serversFor(cfg.address ?? '', {}).authserv : []));
+  const passes = senderPasses(results, from, sec?.authserv ?? (sec ? serversFor(cfg.address ?? '', {}).authserv : []));
+  // Confirmed, and written to the agent by the sender (not a mail to someone else delivered here again).
+  return passes.size > 0 && addressedTo(mail, cfg.address, passes.has('spf'));
 }
 
 /** The person this mail writes as: an allowed, confirmed sender, or one joining now with a code. */

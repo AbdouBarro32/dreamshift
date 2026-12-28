@@ -19,7 +19,7 @@ process.env.TASKDESK_KIT_HOME = path.join(dir, 'kit');
 process.env.TASKDESK_KIT_SECRETS = 'file';
 process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
 
-const { commandOf, freshMail, internalAddress, oneOfEach, seenKeys, isAutomatic, resultClauses, senderVerified, serversFor, slimSource, splitMail, textPartOf, toEmail, withRest, isAddress } = await import('./email.ts');
+const { addressedTo, commandOf, freshMail, internalAddress, oneOfEach, seenKeys, isAutomatic, resultClauses, senderPasses, senderVerified, serversFor, slimSource, splitMail, textPartOf, toEmail, withRest, isAddress } = await import('./email.ts');
 
 const headers = (h: Record<string, string>) => ({ headers: new Map(Object.entries(h)) }) as never;
 
@@ -74,6 +74,37 @@ test('a sender counts only when the provider confirmed the From domain', () => {
   const icloud = (dmarc: string) => ['bimi.icloud.com; bimi=none', 'arc.icloud.com; arc=none', `dmarc.icloud.com; dmarc=${dmarc} header.from=example.com`];
   assert.equal(senderVerified(icloud('pass'), from, ['icloud.com']), true, 'the verdict below bimi and arc');
   assert.equal(senderVerified([...icloud('fail'), ...icloud('pass')], from, ['icloud.com']), false, 'a forged pass below that verdict');
+});
+
+test('To and Cc count only when the confirmation stands for them: sent by the domain now, or signed with them', async () => {
+  const A = 'agent@example.com';
+  const mail = (h: string) => simpleParser(`From: Ada <ada@outlook.example>\r\n${h}\r\nSubject: Hi\r\n\r\nYes, go ahead.`);
+  const sig = (d: string, h: string) => `DKIM-Signature: v=1; a=rsa-sha256; d=${d}; s=s1;\r\n h=${h}; bh=Ym9keQ==; b=c2lnbmF0dXJlIG9mIHRoZSBtYWlsLg==\r\n`;
+  // Sent by the domain's own servers now (spf=pass): its To and Cc are the sender's.
+  assert.equal(addressedTo(await mail(`To: ${A}`), A, true), true);
+  assert.equal(addressedTo(await mail(`To: bob@example.org\r\nCc: ${A}`), A, true), true);
+  // Confirmed by a signature alone: only what it signs. A signature without To (as some providers sign) does not.
+  assert.equal(addressedTo(await mail(`${sig('outlook.example', 'From:Date:Subject:Message-ID:Content-Type:MIME-Version')}To: ${A}`), A, false), false);
+  assert.equal(addressedTo(await mail(`${sig('outlook.example', 'from:to:cc:subject:date:message-id')}To: ${A}`), A, false), true);
+  assert.equal(addressedTo(await mail(`${sig('mail.outlook.example', 'From : To : Subject')}To: ${A}`), A, false), true, 'a subdomain, any case and spaces');
+  // A Cc counts only when signed too (a signed Cc also says the mail had none).
+  assert.equal(addressedTo(await mail(`${sig('outlook.example', 'from:to:subject')}To: bob@example.org\r\nCc: ${A}`), A, false), false);
+  assert.equal(addressedTo(await mail(`${sig('outlook.example', 'from:to:cc:subject')}To: bob@example.org\r\nCc: ${A}`), A, false), true);
+  // Every signature of the From domain must sign it: one added on top that does cannot vouch for the one that does not.
+  assert.equal(addressedTo(await mail(`${sig('outlook.example', 'from:to:cc')}${sig('outlook.example', 'from:subject')}To: ${A}`), A, false), false);
+  // A signature of another domain says nothing of this mail's To; no signature of the From domain: To counts not.
+  assert.equal(addressedTo(await mail(`${sig('evil.test', 'from:to:cc')}To: ${A}`), A, false), false);
+  assert.equal(addressedTo(await mail(`To: ${A}`), A, false), false);
+  assert.equal(addressedTo(await mail(`To: ${A}`), null, true), false);
+  // A second To or Cc line put on top of the signed one (a signature that lists it once covers only the lowest):
+  // mailparser joins them, so such a mail is not read at all (oneOfEach, before addressedTo).
+  for (const top of [`To: ${A}\r\nTo: bob@example.org`, `To : ${A}\r\nTo: bob@example.org`, `tO: ${A}\r\nTo: bob@example.org`, `To: bob@example.org\r\nCc: ${A}\r\nCc: carl@example.org`])
+    assert.equal(oneOfEach(await mail(`${sig('outlook.example', 'from:to:cc:subject')}${top}`)), false, top);
+  // Which check confirmed the sender, from the provider's own verdict.
+  const G = ['mx.google.com'];
+  assert.deepEqual([...senderPasses(['mx.google.com; dkim=pass header.d=outlook.example; spf=pass smtp.mailfrom=ada@outlook.example; dmarc=pass header.from=outlook.example'], 'ada@outlook.example', G)].sort(), ['dkim', 'dmarc', 'spf']);
+  assert.deepEqual([...senderPasses(['mx.google.com; dkim=pass header.d=outlook.example; spf=fail smtp.mailfrom=x@evil.test; dmarc=pass header.from=outlook.example'], 'ada@outlook.example', G)].sort(), ['dkim', 'dmarc']);
+  assert.deepEqual([...senderPasses(['mx.google.com; spf=pass smtp.mailfrom=x@evil.test'], 'ada@outlook.example', G)], []);
 });
 
 test('Authentication-Results is read by its RFC 8601 tokens, not by every ";"', () => {
@@ -456,7 +487,7 @@ test('a mail is read whole only once its headers pass: a big one from a sender o
   const date = new Date().toUTCString();
   let n = 0;
   const headOf = (from: string, subject = 'Hi') =>
-    `From: <${from}>\r\nTo: agent@example.com\r\nDate: ${date}\r\nMessage-ID: <gate${++n}@example.com>\r\nSubject: ${subject}\r\nAuthentication-Results: mx.example.com; dmarc=pass header.from=${from.split('@')[1]}\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n`;
+    `From: <${from}>\r\nTo: agent@example.com\r\nDate: ${date}\r\nMessage-ID: <gate${++n}@example.com>\r\nSubject: ${subject}\r\nAuthentication-Results: mx.example.com; spf=pass smtp.mailfrom=${from}; dmarc=pass header.from=${from.split("@")[1]}\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n`;
   const mail = (from: string, body: string, subject?: string) => Buffer.from(headOf(from, subject) + body);
   const big = `<table><tr>${'<td>x</td>'.repeat(300_000)}</tr></table>`;
   try {
@@ -531,7 +562,7 @@ test('a mail is read whole only once its headers pass: a big one from a sender o
     // A sender on the list: read whole, as before.
     assert.equal((await readMail(null, mail('ada@example.com', '<p>Yes, go ahead.</p>'), parse))?.text?.trim(), 'Yes, go ahead.');
     // Not confirmed by the provider: unread even from an address on the list.
-    assert.equal(await readMail(null, Buffer.from(mail('ada@example.com', 'x').toString().replace('dmarc=pass', 'dmarc=fail')), parse), null);
+    assert.equal(await readMail(null, Buffer.from(mail('ada@example.com', 'x').toString().replace('spf=pass', 'spf=fail').replace('dmarc=pass', 'dmarc=fail')), parse), null);
   } finally {
     MailParser.prototype._transform = transform;
     dropCodes(null, 'email');
