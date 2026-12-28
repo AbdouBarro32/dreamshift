@@ -114,11 +114,12 @@ test('an account taken off the list gets nothing more, even when it wrote last',
   const before = toSecond();
   // It waits for a messenger the person can be reached on (#3898): here, until they write again.
   void ch.say(null, 'Morning briefing', []);
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(toSecond(), before, 'nothing goes to the removed account');
-  // The person writes again: the chat answers there.
+  // The person writes again: the chat answers there, and the briefing goes there too.
   queue.push(msg(1001, '/help'));
-  await until('the person got the help', () => calls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '1001' && /new/i.test(String(c.body.text))), 3000);
+  const toPerson = (re: RegExp) => calls.some((c) => c.method === 'sendMessage' && String(c.body.chat_id) === '1001' && re.test(String(c.body.text)));
+  await until('the person got the help', () => toPerson(/new/i), 3000);
+  await until('the briefing reached the person', () => toPerson(/Morning briefing/), 3000);
+  assert.equal(toSecond(), before, 'nothing goes to the removed account');
 });
 
 test('the allowlist takes numeric ids only', () => {

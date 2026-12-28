@@ -193,11 +193,11 @@ test('a user taken off the list gets nothing more, even when they wrote last', a
   calls.length = 0;
   // It waits for a messenger the person can be reached on (#3898): here, until they write again.
   void say(null, 'Morning briefing', []);
-  await new Promise((r) => setTimeout(r, 300));
-  assert.ok(!posted().some((c) => c.body.channel === 'D0003'), 'nothing goes to the removed user');
-  // The person writes again: the chat answers there.
+  // The person writes again: the chat answers there, and the briefing goes there too.
   dmFrom('UADA00001', 'D0001', 'help');
-  await until('the person got the help', () => posted().some((c) => c.body.channel === 'D0001'), 3000);
+  const toPerson = () => posted().filter((c) => c.body.channel === 'D0001');
+  await until('the briefing and the help reached the person', () => toPerson().length > 1 && toPerson().some((c) => JSON.stringify(c.body).includes('Morning briefing')), 3000);
+  assert.ok(!posted().some((c) => c.body.channel === 'D0003'), 'nothing goes to the removed user');
 });
 
 test('the allowlist takes member ids only', () => {
