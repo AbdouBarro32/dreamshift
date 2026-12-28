@@ -159,15 +159,19 @@ final class ConnectorCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogRules.accountName("★"), "")
     }
 
-    /// The redirect address is asked for the connector Connect makes: every case of web/connectname.cases.json.
+    /// The redirect address is asked for the connector Connect makes, and Rename names it the same way: every case of
+    /// web/connectname.cases.json.
     func testConnectName() throws {
         struct Case: Decodable { var name, service, account: String; var accounts: Bool; var connected: [String]; var connector: String? }
-        struct Cases: Decodable { var cases: [Case] }
+        struct Rename: Decodable { var name, service, account, connector: String }
+        struct Cases: Decodable { var cases: [Case]; var rename: [Rename] }
         let url = try XCTUnwrap(Bundle(for: ConnectorCatalogTests.self).url(forResource: "connectname.cases", withExtension: "json"))
-        for c in try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url)).cases {
+        let all = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url))
+        for c in all.cases {
             let e = ConnectorEntry(id: c.service, name: c.service, title: c.service, source: "dreamshift", auth: .init(kind: "oauth-app"), accounts: c.accounts, connected: c.connected)
             XCTAssertEqual(CatalogRules.connectName(e, account: c.account), c.connector, c.name)
         }
+        for c in all.rename { XCTAssertEqual(CatalogRules.nameWithAccount(c.service, c.account), c.connector, c.name) }
     }
 
     func testLevelOneTapAndLinks() throws {
