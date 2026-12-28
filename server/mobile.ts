@@ -30,6 +30,7 @@ import { ICON_PREFIX, serveBuiltinIcon, serveIcon } from './connectoricons.ts';
 import { isServer } from './mode.ts';
 import { RESTART_HEADER, restartHeader } from './serverupdate.ts';
 import { meshConfig } from './mesh.ts';
+import { systemdFds } from '../kit/lib/loopowner.mjs';
 import { SHARE_PREFIX, servePhoneShare } from './meshshare.ts';
 import { failed, jsonCached, jsonListBy, jsonVersioned, listDelta, readCapped, requestUrl } from './routes/router.ts';
 import { toWire } from './publictask.ts';
@@ -1121,6 +1122,37 @@ export function phoneListenerWanted(env: NodeJS.ProcessEnv = process.env): boole
   return !env.TASKDESK_PORT || Number(env.TASKDESK_PORT) === 5270;
 }
 
+/** The name systemd gives the phone port's socket (FileDescriptorName= in deploy/taskdesk-phone.socket). */
+export const PHONE_FD_NAME = 'phone';
+
+/**
+ * How the phone listener takes its port. On a server systemd holds it (deploy/taskdesk-phone.socket) and hands it over
+ * as the fd named `phone`, so no other Linux user can take 127.0.0.1:5272 while the service restarts. Without that fd
+ * (a computer, a test instance, a server whose socket unit is missing) it binds the port itself; when another process
+ * holds it, the log says so and who to look for, and the service runs on without its phone listener. Pure.
+ */
+export function phoneBind(fds: Record<string, number>): { fd: number | null } {
+  return { fd: fds[PHONE_FD_NAME] ?? null };
+}
+
+/** Listens on the phone port (`bind` from phoneBind); exported for tests. */
+export function listenPhone(loop: http.Server, bind: { fd: number | null }, port = MOBILE_PORT) {
+  loop.on('error', (err: NodeJS.ErrnoException) => {
+    bound = false;
+    const who = err.code === 'EADDRINUSE' ? ` Another process holds it (ss -ltnpe 'sport = :${port}' shows which); on a server systemd holds this port (deploy/taskdesk-phone.socket), so run scripts/install-server.sh again.` : '';
+    console.error(`Mobile listener on 127.0.0.1:${port} failed: ${err.message}.${who}`);
+  });
+  const onListening = () => {
+    bound = true;
+    const at = loop.address();
+    const real = at && typeof at === 'object' ? at.port : port;
+    if (real !== port) console.error(`Phone port: systemd's socket is on ${real}, TASKDESK_MOBILE_PORT says ${port}; the network's node forwards ${port} (scripts/install-server.sh writes the socket's port)`);
+    console.log(`Dreamshift for the phone app on the Dreamshift network (127.0.0.1:${real} behind its node${bind.fd === null ? '' : ', systemd socket'})`);
+  };
+  if (bind.fd !== null) loop.listen({ fd: bind.fd }, onListening);
+  else loop.listen(port, '127.0.0.1', onListening);
+}
+
 export function startMobile(api: ApiHandler, media: Handler, liveView?: LiveViewUpgrade) {
   if (!phoneListenerWanted()) {
     if (process.env.TASKDESK_MOBILE !== '0') console.log(`No phone listener: a second instance (TASKDESK_PORT=${process.env.TASKDESK_PORT}); set TASKDESK_MOBILE_PORT for one`);
@@ -1135,12 +1167,5 @@ export function startMobile(api: ApiHandler, media: Handler, liveView?: LiveView
   else mobileToken();
   const loop = http.createServer(mobileHandler(api, media));
   if (liveView) loop.on('upgrade', mobileUpgrade(liveView));
-  loop.on('error', (err) => {
-    console.error(`Mobile listener on 127.0.0.1:${MOBILE_PORT} failed: ${err.message}`);
-    bound = false;
-  });
-  loop.listen(MOBILE_PORT, '127.0.0.1', () => {
-    bound = true;
-    console.log(`Dreamshift for the phone app on the Dreamshift network (127.0.0.1:${MOBILE_PORT} behind its node)`);
-  });
+  listenPhone(loop, phoneBind(systemdFds()));
 }
