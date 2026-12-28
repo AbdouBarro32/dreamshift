@@ -62,7 +62,11 @@ keys (the entries of an added team registry too: they are read as registry entri
 `_meta` is not read), and those of a server.json from an address, get names of their own: `MCP_`, the entry's id, then the variable
 (`MCP_NOTION_API_KEY`); no setup or team file may name a key starting with `MCP_`, so an entry from outside never reads
 a key that one of ours or the team's uses and Connect asks for it. Names never change once people stored keys under
-them.
+them. The values are checked once they are filled in, not one by one: a connector is made only when every `${NAME}`
+left in its address, arguments, env and headers is one of the entry's own keys (with the account's suffix), a var still
+to fill or, in our setups, `HOME` and `TASKDESK_KIT_HOME`; a `$` right before a `{value}` is refused too. A saved
+connector from a registry or an address starts (`taskdesk run`, `taskdesk headers`, the gateway) only when every name
+it fills starts with `MCP_` (`strayKeys` in `kit/lib/manifest.mjs`).
 Package versions are exact (`kit/test/pinned.test.mjs`).
 
 ### Sign-in kinds

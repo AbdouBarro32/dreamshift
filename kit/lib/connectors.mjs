@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolve } from './catalog.mjs'
-import { FOREIGN_KEY_PREFIX, allManifests, builtinManifests, connectorFrom, isManifestRef, loadManifestRef, madeFrom, manifestOf, up } from './manifest.mjs'
+import { FOREIGN_KEY_PREFIX, allManifests, builtinManifests, connectorFrom, isManifestRef, loadManifestRef, madeFrom, manifestOf, strayKeysText, up } from './manifest.mjs'
 import { providerOf } from './providers/index.mjs'
 import { ms365Paths } from './providers/microsoft.mjs'
 import { LOGIN_TEXT, loginMethod } from './probe.mjs'
@@ -639,6 +639,9 @@ export function printHeaders(name, { gateway = false, gatewayPort = null } = {})
     return process.stdout.write(JSON.stringify(headers))
   }
   const c = loadConnectors()[name] ?? fail(`taskdesk: no connector ${name}`, 2)
+  // Saved before its entry's values were checked (connectorFrom): it gets no key that is not its own.
+  const stray = strayKeysText(name, c)
+  if (stray) fail(`taskdesk: ${stray}`, 3)
   const headers = {}
   for (const [k, v] of Object.entries(c.headers ?? {})) headers[k] = fill(v, n => getSecret(n) ?? fail(`taskdesk: key ${n} missing`, 3))
   process.stdout.write(JSON.stringify(headers))
@@ -661,6 +664,8 @@ export function pinMs365Client(name, id) {
 export function runServer(name) {
   const c = loadConnectors()[name] ?? fail(`taskdesk: no connector ${name}`, 2)
   if (c.type !== 'stdio') fail(`taskdesk: ${name} is not a local server`, 2)
+  const stray = strayKeysText(name, c)
+  if (stray) fail(`taskdesk: ${stray}`, 3)
   // A Google account past its maximum age starts without its sign-in (signin.mjs deletes the token file).
   signinState(name, c)
   // A protected connector runs only inside an approval: the gateway passes that approval's access in
