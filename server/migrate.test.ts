@@ -15,7 +15,8 @@ fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name: 'Sam' }
 
 import type { ChatEvent } from './store.ts';
 const store = await import('./store.ts');
-const { runMigrations } = await import('./migrate.ts');
+const { markLocalOnboarded, runMigrations } = await import('./migrate.ts');
+const settings = await import('./settings.ts');
 const { reloadPeople, listPeople } = await import('./people.ts');
 const listPeopleIds = () => listPeople().map((p) => p.id);
 
@@ -49,6 +50,17 @@ test('single-user mode: no people.json, nothing changes', async () => {
   assert.ok(!fs.existsSync(path.join(dir, 'people')));
   assert.ok(!fs.existsSync(path.join(dir, 'migrations.json')));
   assert.deepEqual(store.getEvents('a1').map((e) => e.kind === 'user' && e.by), ['person']);
+});
+
+test('a computer with chats but no finished tour is marked as set up once, at the first start with this code (#7567)', () => {
+  assert.equal(settings.getSettings(null).onboardedAt, null);
+  assert.equal(markLocalOnboarded(5), true);
+  assert.equal(settings.getSettings(null).onboardedAt, 5);
+  // Only once: a later start never marks it again.
+  settings.saveSettings({ onboardedAt: null }, null);
+  assert.equal(markLocalOnboarded(6), false);
+  assert.equal(settings.getSettings(null).onboardedAt, null);
+  fs.rmSync(path.join(dir, 'migrations.json'));
 });
 
 test('multiplayer: backup once, owners to the first admin, settings copied', async () => {
