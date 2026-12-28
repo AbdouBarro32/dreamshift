@@ -73,7 +73,6 @@ import dev.taskdesk.mobile.Attachments
 import androidx.compose.ui.window.DialogProperties
 import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.api.Api
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -337,7 +336,6 @@ fun VoicePlay(id: String, seconds: Double?) {
                         loadedPlayer.prepare()
                     } catch (e: Exception) {
                         loadedPlayer.release()
-                        if (e is CancellationException) throw e
                         Toast.makeText(context, tr("Could not load this sound."), Toast.LENGTH_SHORT).show()
                         return@launch
                     }
