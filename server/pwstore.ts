@@ -1031,11 +1031,14 @@ export function importItems(person: string, slug: unknown, items: ImportedItem[]
       kept++;
       continue;
     }
+    // Not read (unchanged there) and gone here meanwhile (deleted while the sync ran): nothing to add without its
+    // secrets; the next sync reads it.
+    if (raw.keep && !existing) continue;
     const it = keepableCard(raw);
     try {
       const input: ItemInput = { kind: it.kind, title: it.title, urls: it.urls.length ? it.urls : undefined, folder: it.folder };
       let synced: Record<string, string> | undefined;
-      if (syncKey && raw.changed && existing?.synced?.changed === raw.changed) synced = existing.synced;
+      if (syncKey && raw.keep) synced = existing?.synced;
       else if (syncKey) {
         synced = raw.changed ? { changed: raw.changed } : {};
         const prev = existing?.synced;
@@ -1089,28 +1092,30 @@ export async function copyConnected(person: string, from: unknown, to: unknown, 
   let failed = 0;
   // A vault renamed in its password manager: the read finds it by its new name (and keeps it).
   const getItems = m.getItems?.bind(m);
-  const logins = getItems ? await byName(person, src, token, undefined, (name) => getItems(token, name)) : [];
+  const logins: { meta: ItemMeta | null; secrets: ItemSecrets; changed?: string; keep?: true }[] = getItems ? await byName(person, src, token, undefined, (name) => getItems(token, name)) : [];
   if (!getItems) {
-    const list = await byName(person, src, token, undefined, (name) => m.listItems(token, name));
+    const listed = (name: string): Promise<{ meta: ItemMeta; changed?: string }[]> => (m.listChanged ? m.listChanged(token, name) : m.listItems(token, name).then((l) => l.map((meta) => ({ meta }))));
+    const list = await byName(person, src, token, undefined, listed);
+    // A login unchanged since the last copy (its change time) or moved to a protected vault is not read again: the
+    // import keeps the copy here (`keep`). The one place this is decided.
     const had = new Map(v.items.map((i) => [i.source, i.synced?.changed]));
     const moved = new Set(v.movedSources ?? []);
-    for (const meta of list.slice(0, 5000)) {
+    for (const { meta, changed } of list.slice(0, 5000)) {
       const key = sourceKey(`connected:${src.manager}`, [`${src.slug}/${meta.id}`]);
-      if (moved.has(key) || (meta.changed && had.get(key) === meta.changed)) {
-        logins.push({ meta, secrets: {} });
+      if (moved.has(key) || (changed && had.get(key) === changed)) {
+        logins.push({ meta, secrets: {}, changed, keep: true });
         continue;
       }
       try {
-        const got = await m.getItem(token, src.name, meta.id);
-        logins.push({ ...got, meta: got.meta && { ...got.meta, changed: meta.changed } });
+        logins.push({ ...(await m.getItem(token, src.name, meta.id)), changed });
       } catch {
         failed++;
       }
     }
   }
   const items: ImportedItem[] = [];
-  for (const { meta, secrets: s } of logins.slice(0, 5000)) {
-    if (meta) items.push({ kind: 'login', title: meta.title, urls: meta.hosts.map((h) => `https://${h}`), username: s.username, password: s.password, totp: s.otp, sourceId: `${src.slug}/${meta.id}`, folder: src.name, changed: meta.changed });
+  for (const { meta, secrets: s, changed, keep } of logins.slice(0, 5000)) {
+    if (meta) items.push({ kind: 'login', title: meta.title, urls: meta.hosts.map((h) => `https://${h}`), username: s.username, password: s.password, totp: s.otp, sourceId: `${src.slug}/${meta.id}`, folder: src.name, ...(changed ? { changed } : {}), ...(keep ? { keep } : {}) });
   }
   const r = importItems(person, v.slug, items, `connected:${src.manager}`, false, token);
   const after = mustRead(person, v.slug);
