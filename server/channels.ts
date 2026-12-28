@@ -845,6 +845,8 @@ export async function deliver(person: string | null, text: string, voice?: strin
 // ---------- outgoing ----------
 
 const queues = new Map<string, Promise<void>>();
+/** How long a message waits for a linked messenger that is reconnecting, from when it was made. */
+const RECONNECT_WAIT = 10 * 60_000;
 
 /** Fails when `c` would leave one of these files out: the same rule its `send` reads them by. */
 function checkMedia(person: string | null, c: Channel, media: string[]) {
@@ -876,10 +878,20 @@ export function formatParts(c: Channel, md: string): string[] {
  *  messenger cannot send stops the whole message. */
 export function say(person: string | null, md: string, media: string[] = [], o: { log?: boolean; choices?: { label: string }[]; card?: string; via?: Channel; strict?: boolean } = {}): Promise<void> {
   const key = keyOf(person);
+  const made = Date.now();
   const job = (queues.get(key) ?? Promise.resolve()).then(async () => {
-    const c = o.via ?? replyChannel(person);
+    const pick = () => (o.via?.live(person) ? o.via : replyChannel(person));
+    let c = o.strict ? (o.via ?? replyChannel(person)) : pick();
+    // A linked messenger that is reconnecting (a restart, a dropped line): the message waits for it, behind the ones
+    // before it, at most RECONNECT_WAIT from when it was made, so one that never comes back does not hold each in turn.
+    const waits = !c && !o.strict && linkedLabels(person).length > 0;
+    while (!c && waits && Date.now() - made < RECONNECT_WAIT) {
+      await new Promise((r) => setTimeout(r, 250).unref()); // the server keeps running; a test or a CLI may end meanwhile
+      c = pick();
+    }
     if (!c) {
       if (o.strict) throw new Error('No messenger is connected');
+      if (waits) console.error(`[chat] ${key}: no messenger came back within ${RECONNECT_WAIT / 60_000} min: a message was not sent`);
       return;
     }
     if (o.strict) checkMedia(person, c, media);
@@ -894,10 +906,10 @@ export function say(person: string | null, md: string, media: string[] = [], o: 
   return o.strict ? job : safe;
 }
 
-/** One line from Dreamshift itself to the person's chat while a messenger is up (logins.ts: a connector that broke);
- *  nothing otherwise. It goes past the chat task: the agent does not see it. */
+/** One line from Dreamshift itself to the person's chat when a messenger is linked (logins.ts: a connector that broke;
+ *  it waits for one that reconnects like every message); nothing otherwise. It goes past the chat task: the agent does not see it. */
 export async function notifyChat(person: string | null, text: string): Promise<void> {
-  if (!chatLive(person)) return;
+  if (!linkedLabels(person).length) return;
   await say(person, ownWords(person, text));
 }
 

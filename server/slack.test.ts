@@ -191,7 +191,9 @@ test('a user taken off the list gets nothing more, even when they wrote last', a
   await until('the second user got the help', () => posted().some((c) => c.body.channel === 'D0003'), 3000);
   sl.setSlackAllow(null, ['UADA00001']);
   calls.length = 0;
-  await say(null, 'Morning briefing', []);
+  // It waits for a messenger the person can be reached on (#3898): here, until they write again.
+  void say(null, 'Morning briefing', []);
+  await new Promise((r) => setTimeout(r, 300));
   assert.ok(!posted().some((c) => c.body.channel === 'D0003'), 'nothing goes to the removed user');
   // The person writes again: the chat answers there.
   dmFrom('UADA00001', 'D0001', 'help');

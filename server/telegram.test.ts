@@ -112,7 +112,9 @@ test('an account taken off the list gets nothing more, even when it wrote last',
   await until('the second account got the help', () => toSecond() > 0, 3000);
   tg.setTelegramAllow(null, ['1001']);
   const before = toSecond();
-  await ch.say(null, 'Morning briefing', []);
+  // It waits for a messenger the person can be reached on (#3898): here, until they write again.
+  void ch.say(null, 'Morning briefing', []);
+  await new Promise((r) => setTimeout(r, 300));
   assert.equal(toSecond(), before, 'nothing goes to the removed account');
   // The person writes again: the chat answers there.
   queue.push(msg(1001, '/help'));

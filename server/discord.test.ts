@@ -254,7 +254,9 @@ test('a user taken off the list gets nothing more, even when they wrote last', a
   await until('the second user got the help', () => to(DM2).length > 0, 3000);
   dc.setDiscordAllow(null, [ADA]);
   calls.length = 0;
-  await say(null, 'Morning briefing', []);
+  // It waits for a messenger the person can be reached on (#3898): here, until they write again.
+  void say(null, 'Morning briefing', []);
+  await new Promise((r) => setTimeout(r, 300));
   assert.equal(to(DM2).length, 0, 'nothing goes to the removed user');
   // The person writes again: the chat answers there.
   dm(ADA, 'help', { id: '950000000000000002' });
