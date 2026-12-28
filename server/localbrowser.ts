@@ -9,10 +9,11 @@
 // so their scripts run in an opaque origin and cannot reach Dreamshift's API, cookies or storage, though they are
 // served from Dreamshift's own address. What they load comes only from this address or a few public libraries
 // (`pagePolicy`): a page may read the files next to it, so no picture, style, script or frame of it reaches another host.
-// (A page that navigates itself to another address, and WebRTC, are beyond what a page's policy can stop.) A small script goes in first (`shimOf`): it gives the page a localStorage in
-// memory (the sandbox has none, and many apps stop without it), tells the pane the page's title and address, and runs
-// the element picker when the pane asks (web/picker.ts, the same function the desktop app runs in its webview).
-// Markdown and plain text are turned into a page here, with no scripts at all. PDF, Word, Excel, PowerPoint and CSV
+// (A page that navigates itself to another address, and WebRTC, are beyond what a page's policy can stop.)
+// A small script goes in first (`shimOf`): it gives the page a localStorage in memory (the sandbox has none, and many
+// apps stop without it), tells the pane the page's title and address, and runs the element picker when the pane asks
+// (web/picker.ts, the same function the desktop app runs in its webview).
+// Markdown and plain text are turned into a page here, with only the shim as script. PDF, Word, Excel, PowerPoint and CSV
 // files open as a page too (docview.ts).
 //
 // Multiplayer: a task's files are its owner's. A file is served only when that person's Linux user owns it, or when the
@@ -510,7 +511,8 @@ export function listPage(rel: string, names: { name: string; dir: boolean }[], s
 
 /** The public libraries a page may load scripts, styles, fonts and pictures from, so mockups keep their CDN look.
  *  Only hosts that serve published packages and fonts and fetch nothing else on a page's behalf (no image proxy that
- *  takes any address: such a host would carry a file's text to wherever that address points). */
+ *  takes any address: such a host would carry a file's text to wherever that address points). Public hit counts
+ *  (jsDelivr's stats per version and file) stay a slow counting signal for a package's publisher. */
 export const PAGE_CDNS = ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com', 'https://cdn.tailwindcss.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://rsms.me'].join(' ');
 
 /** What a page's sandbox lets it load. A page's scripts may read the folder's files, so everything it loads
