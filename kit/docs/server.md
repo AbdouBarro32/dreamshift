@@ -41,7 +41,7 @@ taskdesk gateway login <name> --finish '<the address the browser was sent to>'
 
 ### JSON for tools
 
-`taskdesk list --json`, `taskdesk gateway status --json` and `taskdesk secret list --json` print names and states only, never a key or token:
+`taskdesk list --json`, `taskdesk gateway status --json` and `taskdesk secret list --json` print names and states only, never a key or token (the first two end a Google sign-in past its maximum age, as every check of it does):
 
 ```bash
 taskdesk list --json            # {"connectors":[{"name","type","kind":"local|key|login","state":"registered|not registered|waiting","waitsFor":[],"signedIn":false,"describe"}]}  # signedIn only when a sign-in on this machine is missing
