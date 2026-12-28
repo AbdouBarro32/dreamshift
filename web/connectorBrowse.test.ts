@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import connectNameCases from "./connectname.cases.json" with { type: "json" };
 import {
   type CatalogItem,
   type Facets,
@@ -8,6 +9,7 @@ import {
   briefOf,
   catalogUrl,
   connectBody,
+  connectName,
   emptyForm,
   entryOfPlan,
   facetRows,
@@ -170,4 +172,8 @@ test("another account: the form asks for its name once the service is connected,
   assert.equal(accountTitle({ name: "linear", title: "Linear" }, "linear-acme"), "Linear · acme");
   assert.equal(accountTitle({ name: "linear", title: "Linear" }, "linear"), "Linear");
   assert.equal(accountTitle({ name: "linear", title: "Linear" }, "linear-"), "Linear");
+});
+
+test("the redirect address is asked for the connector Connect makes: another account's own name", () => {
+  for (const c of connectNameCases.cases) assert.equal(connectName({ name: c.service, accounts: c.accounts, connected: c.connected }, c.account), c.connector, c.name);
 });

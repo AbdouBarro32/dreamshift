@@ -57,6 +57,13 @@ object CatalogRules {
      *  spelled out, lower case, other characters as dashes. */
     fun accountName(s: String): String =
         asciiLower(s.trim()).replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(40)
+    /** The connector Connect makes (the kit's `<service>-<account>` for another account): the name its redirect address
+     *  is asked for. Null while another account has no name yet. The same rule as the web's (web/connectname.cases.json). */
+    fun connectName(e: CatalogItem, account: String): String? {
+        if (!accountRequired(e)) return e.name
+        val a = accountName(account)
+        return if (a.isEmpty()) null else "${e.name}-$a"
+    }
     /** Lower case with accents off and letters like ø, ł, ß spelled in ASCII (kit/lib/letters.mjs `asciiFold`, then
      *  lower case); every other character stays. The account name and a to-do group's key (IssueRules.groupKeyFor). */
     fun asciiLower(s: String): String =
