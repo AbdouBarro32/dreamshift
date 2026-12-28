@@ -16,7 +16,7 @@ import { applyPluginServersQuietly } from './plugins.mjs'
 import { deleteSecret, getSecret, hasSecret, keychainRead, keychainWrite, promptSecret } from './secrets.mjs'
 import { CONNECTOR_NAME, appConnector, isGithubMcp } from './github.mjs'
 import { BIN, CACHE_DIR, CONFIG_DIR, HOME, NODE, UPDATING, expandKitPath, fail, fill, has, placeholders, readJson, slug, tryRun, writeJson } from './util.mjs'
-import { googleAccount, signinState, signinsFile } from './signin.mjs'
+import { googleAccount, ms365SigninState, signinState, signinsFile } from './signin.mjs'
 import { defOf } from './credseal.mjs'
 import { ms365Pin } from './msclient.mjs'
 import { cloudScopes, launcherArgs } from './googleclient.mjs'
@@ -483,6 +483,17 @@ export function connectorState(c, registered) {
   const state = offForAgents(c) ? 'off' : waitsFor.length ? 'waiting' : asksFirst(c) ? 'asks' : registered ? 'registered' : 'not registered'
   const text = { off: 'off for agents', waiting: `waits for: ${waitsFor.join(', ')}`, asks: 'asks you (through Dreamshift)', registered: 'registered', 'not registered': 'not registered (taskdesk apply)' }[state]
   return { state, waitsFor, text }
+}
+
+/** Whether a connector that signs in on this machine has its sign-in: a Google or Microsoft account by its token file
+ *  (lib/signin.mjs), a remote server that signs in with OAuth by Claude Code's login (`logins`: loginsOf). Undefined
+ *  for the rest: keys, local programs, open servers and the gateway's sign-ins (its own status says those). */
+export function signedInHere(name, c, logins) {
+  if (viaGateway(c)) return undefined
+  const account = signinState(name, c) ?? ms365SigninState(name, c)
+  if (account) return account.signedIn
+  if (c.type === 'stdio' || secretsOf(c).length || c.login === 'open') return undefined
+  return Object.keys(logins).some(k => k.startsWith(`${name}|`))
 }
 
 /** Sets a connector's level and registers it again (or takes it out of Claude Code). Returns the new level. */

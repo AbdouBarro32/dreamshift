@@ -88,8 +88,9 @@ async function readInputs(w: Who): Promise<Inputs> {
   return { at: Date.now(), kit, mine, waiting: list.status === 'fulfilled' ? waitingIn(list.value) : [], ...(warning ? { warning } : {}) };
 }
 
-/** The connectors of `taskdesk list --json` that wait for a key or a program (the kit's one rule, connectorState). */
-const waitingIn = (list: unknown) => objects(list, 'connectors').filter((c) => typeof c.name === 'string' && c.state === 'waiting').map((c) => c.name as string);
+/** The connectors of `taskdesk list --json` that wait for a key or a program (the kit's one rule, connectorState) or
+ *  for their sign-in on this computer (`signedIn: false`, kit signedInHere). */
+const waitingIn = (list: unknown) => objects(list, 'connectors').filter((c) => typeof c.name === 'string' && (c.state === 'waiting' || c.signedIn === false)).map((c) => c.name as string);
 
 function inputsOf(w: Who): Promise<Inputs> {
   const have = inputs.get(w.key);
@@ -339,9 +340,9 @@ async function catalogOf(w: Who): Promise<{ catalog: Catalog; indexing: boolean;
 
 /**
  * The person's connectors that need them; none when it cannot be read. On a server Settings › Connectors' "Needs you"
- * (logins.ts needsYou, from the last read). On a computer for one person the kit's own rule (connectorState: waits for
- * a key or a program; its sign-ins are Claude Code's, not the gateway's), read now when `fresh` (Connect: a key removed
- * in a terminal a moment ago).
+ * (logins.ts needsYou, from the last read). On a computer for one person the kit's own rules (waits for a key or a
+ * program, or a sign-in that is not there: its sign-ins are Claude Code's, not the gateway's), read now when `fresh`
+ * (Connect: a key removed in a terminal a moment ago).
  */
 async function needsOf(w: Who, fresh = false): Promise<Set<string>> {
   if (!w.person) return new Set(fresh ? await kitJson(w.kit, ['list']).then(waitingIn, () => []) : ((await inputsOf(w).catch(() => null))?.waiting ?? []));
