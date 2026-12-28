@@ -212,7 +212,8 @@ test('the API usage of the last request is the "used" number while the session w
   assert.equal(t.contextUsed, 3400);
 });
 
-test('a /compact that writes no compaction ends with the one error', async () => {
+test('a /compact that writes no compaction ends with the one error, in the engine\'s words, and no bug report', async () => {
+  const { loadCare } = await import('./care.ts');
   const task = newTask();
   store.updateTask(task.id, { status: 'input', pending: 'reply' });
   fs.writeFileSync(path.join(log, 'noboundary'), '');
@@ -223,6 +224,10 @@ test('a /compact that writes no compaction ends with the one error', async () =>
     fs.rmSync(path.join(log, 'noboundary'), { force: true });
   }
   const err = store.getEvents(task.id).find((e) => e.kind === 'error');
-  assert.ok(err?.kind === 'error' && / could not compact this conversation\.$/.test(err.text), JSON.stringify(err));
+  assert.ok(err?.kind === 'error' && / could not compact this conversation: Not enough messages to compact\.$/.test(err.text), JSON.stringify(err));
   assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'compact').length, 0);
+  // Nothing to compact is no fault of Dreamshift: no "Report this error" card, nothing in the Care failure log.
+  await wait(300);
+  assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'ask' && e.proposal?.kind === 'bug').length, 0);
+  assert.equal(loadCare('sam').failures.filter((f) => f.task === task.id).length, 0);
 });

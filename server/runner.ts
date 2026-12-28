@@ -107,7 +107,8 @@ import { summarize as summarizeLogins, withSeal, withVaultLevels } from './login
 import { accountsOf } from './vault.ts';
 import { CALLER, dropEngineServers, engineSafeAnswer, handleEngineMcp, registerEngineServers, setDreamshiftHandler, type SdkServer } from './enginemcp.ts';
 import { WATCH_EVERY_MS, stalledFor, stalledText, turnClock } from './turnwatch.ts';
-import { CRASH_RETRIES, ENGINE_MISSING, LIMIT_ERROR, LIMIT_TEXT, NOT_YOUR_LIMIT, SESSION_LOST, TRANSIENT_ERROR, UNIT_BUSY, acpFailure, claudeAssistantFailure, claudeResultFailure, codexFailure, crashRetryDelay, failureFromText, failurePolicy, httpFailure, localFailure, retryDelay, type TurnFailure } from './turnfailure.ts';
+import { OPENROUTER_PRIVATE, noPrivateEndpoint } from './openrouterprivate.ts';
+import { CRASH_RETRIES, ENGINE_MISSING, LIMIT_ERROR, LIMIT_TEXT, NOT_YOUR_LIMIT, SESSION_LOST, TRANSIENT_ERROR, UNIT_BUSY, acpFailure, claudeAssistantFailure, claudeResultFailure, codexFailure, compactFailedText, crashRetryDelay, failureFromText, failurePolicy, httpFailure, localFailure, retryDelay, type TurnFailure } from './turnfailure.ts';
 import { LoopHttpError, apiMessage, askOnce, lineCount, runLoop, takeBackMessage, type ExternalTool, type LoopOptions, type LoopUsage } from './agentloop.ts';
 import { recordRawEvent } from './engines/rawrecord.ts';
 import { claudeCodeContextProblem } from './ollamacontext.ts';
@@ -4463,7 +4464,7 @@ function loopEnv(task: Task): Record<string, string> {
 }
 
 /** What the loop adds to every OpenRouter request (loopTarget). */
-export const OPENROUTER_LOOP_BODY = Object.freeze({ usage: { include: true }, provider: { data_collection: 'deny' } });
+export const OPENROUTER_LOOP_BODY = Object.freeze({ usage: { include: true }, ...OPENROUTER_PRIVATE });
 
 /** Where the loop calls the provider (address, key, headers, model). Throws a message for the person when it cannot. */
 function loopTarget(task: Task, provider: Provider, model = task.model || provider.models[0] || '') {
@@ -4472,8 +4473,7 @@ function loopTarget(task: Task, provider: Provider, model = task.model || provid
   if (provider.key && !ep.apiKey && needsKey(provider)) throw new Error(`${provider.name}: the key ${provider.key} is missing. Add it in Settings › AI providers.`);
   if (!model) throw new Error(`${provider.name} has no model for this chat. Pick one: ⌘⇧M (⌘K → Model…).`);
   // OpenRouter: the cost of each call in its usage, and only providers that do not store or train on the person's data
-  // (provider.data_collection "deny"; OpenRouter's default is "allow": https://openrouter.ai/docs/guides/routing/provider-selection).
-  // Only there: other servers may refuse a field they do not know.
+  // (OPENROUTER_PRIVATE). Only there: other servers may refuse a field they do not know.
   return { ...ep, model, ...(provider.kind === 'openrouter' ? { extraBody: OPENROUTER_LOOP_BODY } : {}) };
 }
 
@@ -4599,7 +4599,13 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
     const text = (e as Error).message;
     // The API's status says what failed; a 429 is a pause on the same provider, not an hour-long quota (turnfailure.ts).
     let failure = e instanceof LoopHttpError ? httpFailure(e.status, e.body, e.retryAfterMs) : (localFailure(e, text) ?? failureFromText(text));
-    if (failure.kind === 'quota') {
+    // A model with no provider that keeps the data private (OPENROUTER_PRIVATE): the person picks another model.
+    // A 404 is never a quota, so this comes first.
+    const noPrivate = provider.kind === 'openrouter' && e instanceof LoopHttpError ? noPrivateEndpoint(e.status, e.body) : null;
+    if (noPrivate) {
+      run.outcome.error = noPrivate;
+      run.outcome.failure = { ...failure, kind: 'request', text: noPrivate, notABug: true };
+    } else if (failure.kind === 'quota') {
       run.outcome.limit = limitOf(`${provider.name}: ${text}`);
     } else {
       // A local server's 5xx (a model that does not fit, a load timeout, a crashed runner) does not pass by itself:
@@ -6085,6 +6091,8 @@ export function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvent
     if (m.subtype !== 'success') outcome.error = `The session ended with: ${m.subtype}`;
     else if (m.is_error) outcome.error = m.result || 'The session ended with an error.';
     else if (outcome.textRow) patchEvent(taskId, outcome.textRow, { phase: 'final_answer' });
+    // A local command's answer comes only as the result ("Not enough messages to compact."): the turn's last text.
+    if (m.subtype === 'success' && !m.is_error && !outcome.lastText && m.result) outcome.lastText = m.result;
     // Why, from the result's own fields; a turn that went on after an API error and ended well failed nowhere.
     if (m.subtype !== 'success' || m.is_error) outcome.failure = claudeResultFailure(m, outcome.error ?? '') ?? outcome.failure;
     else {
@@ -6260,8 +6268,11 @@ async function settleTurn(taskId: string, run: Run) {
   if (note) outcome.limit = limitOf(note.replace(/^⚠\s*/, ''));
   // A turn that was only the person's /compact and wrote no compaction (Claude Code's "not enough messages", an empty
   // summary, an engine that ignored it): one error for every engine, so it never ends as if it had worked.
+  // The engine's own reason stays in the text when it gave one. Nothing to compact is no fault of Dreamshift: no bug
+  // report, no Care row (TurnFailure.notABug).
   if (run.compactOnly && !run.compact && !outcome.error && !outcome.aborted && !outcome.limit && !sentNow) {
-    outcome.error = `${getProvider(task.provider).name} could not compact this conversation.`;
+    outcome.error = compactFailedText(getProvider(task.provider).name, outcome.lastText);
+    outcome.failure = { kind: 'request', text: outcome.error, source: 'structured', code: 'compact', notABug: true };
   }
   // Messages that came after the session closed (or that it never read) start the next turn. Not after an error:
   // a session that fails before it reads anything (Claude Code missing, the run-as wrapper refusing) would start
@@ -6641,6 +6652,8 @@ async function settleTurn(taskId: string, run: Run) {
     }
     setTries(taskId, 'crash', null);
     const report = (error: string) => {
+      // The person's own situation (nothing to compact, a model without a private provider): no Care row, no offer.
+      if (failed?.notABug) return;
       // Care (care.ts): into the failure log; a scheduled run's error also starts the repair.
       if (!notABug(error)) {
         const job = scheduled && jobId ? task.workflow?.jobs.find((j) => j.id === jobId) : undefined;
