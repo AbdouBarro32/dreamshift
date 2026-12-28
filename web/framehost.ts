@@ -25,6 +25,15 @@ export function frameSrc(url: string): string {
   return isFilePreview(url) && !url.startsWith('/') ? url.replace(/^https?:\/\/[^/]+/, '') : url;
 }
 
+/** What the iframe loads for a page of a task's files: the frame page around it (server/localbrowser.ts `framePage`),
+ *  which keeps the page at its own address. The address the page is at stays `frameSrc`'s. A widget page has its own
+ *  policy and stays as it is. */
+export function frameWrap(src: string): string {
+  const m = /^\/(?:local-browser|preview)\/[\w-]{16,40}\//.exec(src);
+  if (!m || isWidgetPreview(src)) return src;
+  return `${m[0]}_dreamshift/frame.html?u=${encodeURIComponent(src)}`;
+}
+
 /**
  * The page's own word for where it is, when it is a place of this local browser page: an http(s) address on this server under the
  * same /local-browser/<token>/ (or legacy /preview/<token>/). Anything else (another token, another site, javascript:) is null.
@@ -45,7 +54,9 @@ export function framePlace(start: string, said: string, origin: string = locatio
 
 type Msg = { taskdesk: 1; kind: string; id?: number; pick?: Picked | null; title?: string; url?: string };
 
-export type FrameEvents = { onPage?: (title: string, url: string) => void };
+/** `onLoad`: the page loaded again in the frame page (the iframe's own load event comes only for the first);
+ *  `onOpen`: a person clicked a link to elsewhere in the page (it opens outside, see the pane). */
+export type FrameEvents = { onPage?: (title: string, url: string) => void; onLoad?: () => void; onOpen?: (url: string) => void };
 
 /** One iframe's talk: requests carry an id, the answer with the same id resolves them. */
 export class FrameHost {
@@ -61,6 +72,8 @@ export class FrameHost {
       const d = e.data as Msg;
       if (!d || d.taskdesk !== 1) return;
       if (d.kind === 'page') events.onPage?.(String(d.title ?? ''), String(d.url ?? ''));
+      else if (d.kind === 'load') events.onLoad?.();
+      else if (d.kind === 'open' && typeof d.url === 'string') events.onOpen?.(d.url);
       else if (d.kind === 'picked' && typeof d.id === 'number') {
         this.waiting.get(d.id)?.(d.pick ?? null);
         this.waiting.delete(d.id);

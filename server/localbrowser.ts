@@ -352,10 +352,19 @@ export function shimOf(): string {
 function mem(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}
 ["localStorage","sessionStorage"].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(_){}}});
 try{document.cookie}catch(e){try{Object.defineProperty(document,"cookie",{get:function(){return""},set:function(){},configurable:true})}catch(_){}}
+function say(m){try{window.parent.postMessage(Object.assign({taskdesk:1},m),"*")}catch(e){}}
+var S=(location.pathname.match(/^\\/(?:local-browser|preview)\\/[\\w-]{16,40}\\//)||[])[0];
+addEventListener("click",function(e){
+  if(!e.isTrusted||!S||!e.target||!e.target.closest)return;
+  var a=e.target.closest("a[href],area[href]");if(!a||a.hasAttribute("download"))return;
+  var h=a.href&&a.href.baseVal!==undefined?a.href.baseVal:a.href,u;try{u=new URL(h,location.href)}catch(_){return}
+  if(u.protocol==="javascript:")return;
+  if((u.origin===location.origin&&u.pathname.indexOf(S)===0)||window.parent===window){a.setAttribute("target","_self");return}
+  e.preventDefault();say({kind:"open",url:u.href});
+},true);
 if(window.parent===window)return;
 var P=${pick};
 var Q=${quiet};
-function say(m){try{window.parent.postMessage(Object.assign({taskdesk:1},m),"*")}catch(e){}}
 var last="";function info(){var k=document.title+"\\n"+location.href;if(k===last)return;last=k;say({kind:"page",title:document.title,url:location.href})}
 addEventListener("DOMContentLoaded",info);addEventListener("load",function(){last="";info()});addEventListener("hashchange",info);
 new MutationObserver(function(){info()}).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributeFilter:["title"]});
@@ -515,16 +524,21 @@ export function listPage(rel: string, names: { name: string; dir: boolean }[], s
  *  (jsDelivr's stats per version and file) stay a slow counting signal for a package's publisher. */
 export const PAGE_CDNS = ['https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com', 'https://cdn.tailwindcss.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://rsms.me'].join(' ');
 
+/** The sandbox of a page and of the frame around it (`framePage`): no popups (a link that opens a new window opens
+ *  in place, or outside on a click: the shim), no top-level navigation, no origin of its own. */
+const PAGE_SANDBOX = 'sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock';
+
 /** What a page's sandbox lets it load. A page's scripts may read the folder's files, so everything it loads
  *  (fetches, sockets, forms, frames, workers, media, and also pictures, styles, fonts and scripts, whose address could
  *  carry a file's text) comes from this address, `data:`/`blob:` or `PAGE_CDNS` only; `default-src` covers every
  *  kind not named. `shimHash`: a page made here (Markdown, text, a folder's list, a player), whose only script is the
  *  shim, allowed by its hash: nothing else runs there (no inline script, no `javascript:` link), so its pictures may
- *  come from anywhere (badges in a README). Not covered by any policy: a page navigating itself away and WebRTC. */
+ *  come from anywhere (badges in a README). Where the page itself may go is each client's rule
+ *  (electron/pagenav.cjs, web/pagenav.cases.json) and the frame around it in a browser (`framePage`). */
 export function pagePolicy(shimHash?: string): string {
   const own = "'self' data: blob:";
   return [
-    'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock',
+    PAGE_SANDBOX,
     `default-src ${own}`,
     shimHash ? `script-src '${shimHash}'` : `script-src ${own} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${PAGE_CDNS}`,
     `style-src ${own} 'unsafe-inline' ${PAGE_CDNS}`,
@@ -537,6 +551,37 @@ export function pagePolicy(shimHash?: string): string {
   ].join('; ');
 }
 const SANDBOX = pagePolicy();
+
+/** A path for a policy: each part encoded again, so a folder's name cannot end or split the policy (`;`, `,`, a space). */
+const policyPath = (p: string) =>
+  p
+    .split('/')
+    .map((part) => {
+      let d = part;
+      try {
+        d = decodeURIComponent(part);
+      } catch {
+        // kept as it came
+      }
+      return encodeURIComponent(d).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    })
+    .join('/');
+
+/** A second policy beside the page's own (both in one header, a comma between them), for the page at `pathname`: its scripts read (fetch, XHR, sockets, JSON
+ *  modules) only its own folder and below, and the document viewers' files. The host is any (`*:*`) because a client
+ *  reaches this server by its own name; the first policy keeps every read on this address ('self'), and a read must
+ *  pass both. */
+export function readScope(pathname: string): string {
+  const m = /^\/(local-browser|preview)\/([\w-]{16,40})\//.exec(pathname);
+  if (!m) return "connect-src 'none'";
+  const dir = pathname.slice(0, pathname.lastIndexOf('/') + 1);
+  // Both schemes written out: a source without one is matched against the scheme of the page or worker it protects
+  // (the PDF viewer's worker starts from a `data:` address).
+  const at = (p: string) => `http://*:*${p} https://*:*${p}`;
+  // A form sends only to the page's own token too (a phone shows the page without the frame page around it).
+  const own = `/${m[1]}/${m[2]}/`;
+  return `connect-src ${at(policyPath(dir))} ${at(`${own}${LIB_SEGMENT}`)}; form-action ${at(own)}`;
+}
 let madeSandbox = '';
 /** The policy of a page made here: the shim by its hash (`shimOf` is the same for the life of the process). */
 export function madePagePolicy(): string {
@@ -547,7 +592,32 @@ export function madePagePolicy(): string {
   return madeSandbox;
 }
 
-function headers(type: string, active: boolean): Record<string, string> {
+/** The frame's own script: it passes the pane's words to the page and the page's words to the pane (the shim talks
+ *  to its parent, which is this frame), and says when the page in it loaded again (the pane sees only the frame's
+ *  first load). Only messages of the shim's kind, only between those two. */
+const RELAY = `(function(){var f=document.getElementById("f"),n=0;addEventListener("message",function(e){var d=e.data;if(!d||d.taskdesk!==1)return;if(e.source===parent){if(f.contentWindow)f.contentWindow.postMessage(d,"*")}else if(e.source===f.contentWindow)parent.postMessage(d,"*")});f.addEventListener("load",function(){if(n++)parent.postMessage({taskdesk:1,kind:"load"},"*")})})();`;
+const RELAY_HASH = `'sha256-${crypto.createHash('sha256').update(RELAY).digest('base64')}'`;
+/** The name of the frame page under a token's viewer files (`/local-browser/<token>/_dreamshift/frame.html?u=<path>`). */
+export const FRAME_PAGE = 'frame.html';
+
+/**
+ * The frame a browser shows a page of a task's files in (web/framehost.ts `frameWrap`): the page loads in an iframe
+ * of this one, whose `frame-src` keeps it at its own token: a page that sends its own frame elsewhere (a script, a
+ * refresh, a form) goes nowhere, since a frame's navigations follow the policy of the page around it. `u`: the
+ * page's path, below the same token; anything else is null (not found).
+ */
+export function framePage(pathname: string, u: string | null): { html: string; csp: string } | null {
+  const m = /^\/(local-browser|preview)\/([\w-]{16,40})\//.exec(pathname);
+  if (!m || !u) return null;
+  const scope = m[0];
+  if (!u.startsWith(scope) || u.startsWith(scope + LIB_SEGMENT) || /[\0\s\\]/.test(u)) return null;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,iframe{margin:0;border:0;padding:0;width:100%;height:100%;display:block;overflow:hidden}</style></head><body><iframe id="f" title="" src="${esc(u)}" allow="clipboard-write; fullscreen" allowfullscreen></iframe><script>${RELAY}</script></body></html>`;
+  // Two policies in one header (a comma between them): a load must pass both.
+  const csp = `${PAGE_SANDBOX}; default-src 'none'; style-src 'unsafe-inline'; script-src ${RELAY_HASH}; frame-src 'self'; base-uri 'none'; form-action 'none', frame-src *:*${policyPath(scope)}`;
+  return { html, csp };
+}
+
+function headers(type: string, active: boolean, pathname = ''): Record<string, string> {
   return {
     'content-type': /^text\/|json|xml|javascript/.test(type) ? `${type}; charset=utf-8` : type,
     'x-content-type-options': 'nosniff',
@@ -556,7 +626,7 @@ function headers(type: string, active: boolean): Record<string, string> {
     // The sandboxed page has no origin of its own ("null"): its fetches of its own files are cross-origin.
     'access-control-allow-origin': '*',
     // No lookups of names the page only mentions (a link's host could carry a file's text to a name server).
-    ...(active ? { 'content-security-policy': SANDBOX, 'x-dns-prefetch-control': 'off' } : {}),
+    ...(active ? { 'content-security-policy': `${SANDBOX}, ${readScope(pathname)}`, 'x-dns-prefetch-control': 'off' } : {}),
   };
 }
 
@@ -579,6 +649,14 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
   const lib = /^\/(?:local-browser|preview)\/([\w-]{16,40})\/_(?:dreamshift|taskdesk)\/(.+)$/.exec(url.pathname);
   if (lib) {
     const root = load().find((x) => x.token === lib[1]);
+    if (lib[2] === FRAME_PAGE) {
+      const f = root && !root.widget && allow(root) ? framePage(url.pathname, url.searchParams.get('u')) : null;
+      if (!f) return void notFound();
+      const buf = Buffer.from(f.html);
+      res.writeHead(200, { ...headers('text/html', false), 'content-security-policy': f.csp, 'content-length': String(buf.length) });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+      return;
+    }
     const file = root && allow(root) ? libFile(lib[2]!) : null;
     if (!file) return void notFound();
     const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
@@ -615,7 +693,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
   const shim = shimOf();
   const send = (type: string, body: string, csp = SANDBOX) => {
     const buf = Buffer.from(body);
-    res.writeHead(200, { ...headers(type, true), 'content-security-policy': csp, 'content-length': String(buf.length) });
+    res.writeHead(200, { ...headers(type, true), 'content-security-policy': `${csp}, ${readScope(url.pathname)}`, 'content-length': String(buf.length) });
     res.end(req.method === 'HEAD' ? undefined : buf);
   };
   if (r.kind === 'dir') {
@@ -627,7 +705,7 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
     // Its index page goes through every check of a file of its own.
     for (const n of ['index.html', 'index.htm']) {
       const index = resolveLocalBrowser(url.pathname + n);
-      if (index.kind === 'file') return sendFile(req, res, index, shim);
+      if (index.kind === 'file') return sendFile(req, res, index, shim, url.pathname);
     }
     if (access === 'opened') return void notFound();
     let names: { name: string; dir: boolean }[] = [];
@@ -691,11 +769,11 @@ export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerRes
     }
     return send('text/html', MARKDOWN.has(ext) ? markdownPage(path.basename(r.file), text, shim) : textPage(path.basename(r.file), text, shim), madePagePolicy());
   }
-  return sendFile(req, res, r, shim);
+  return sendFile(req, res, r, shim, url.pathname);
 }
 
 /** Sends an opened file (and closes it). */
-function sendFile(req: http.IncomingMessage, res: http.ServerResponse, f: { file: string; fd: number; size: number }, shim: string) {
+function sendFile(req: http.IncomingMessage, res: http.ServerResponse, f: { file: string; fd: number; size: number }, shim: string, pathname: string) {
   const ext = path.extname(f.file).toLowerCase();
   const type = MIME[ext] ?? (TEXT.has(ext) || MARKDOWN.has(ext) ? 'text/plain' : 'application/octet-stream');
   const active = ACTIVE.has(type);
@@ -715,7 +793,7 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, f: { file
       fs.closeSync(f.fd);
     }
     const body = Buffer.from(withShim(html, shim));
-    res.writeHead(200, { ...headers(type, true), 'content-length': String(body.length) });
+    res.writeHead(200, { ...headers(type, true, pathname), 'content-length': String(body.length) });
     res.end(req.method === 'HEAD' ? undefined : body);
     return;
   }
@@ -728,9 +806,9 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, f: { file
       res.writeHead(416, { 'content-range': `bytes */${size}` }).end();
       return;
     }
-    res.writeHead(206, { ...headers(type, active), 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) });
+    res.writeHead(206, { ...headers(type, active, pathname), 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) });
     return stream(start, end);
   }
-  res.writeHead(200, { ...headers(type, active), 'accept-ranges': 'bytes', 'content-length': String(size) });
+  res.writeHead(200, { ...headers(type, active, pathname), 'accept-ranges': 'bytes', 'content-length': String(size) });
   stream(0, Math.max(0, size - 1));
 }

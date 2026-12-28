@@ -40,6 +40,7 @@ const brand = require('./brand.cjs');
 // first update check (asked at the start, nothing written).
 const ownChannel = updater.ownChannel({ pointer: updater.releaseSource({ fetch: (u, o) => net.fetch(u, o) }).pointer, current: app.getVersion() });
 const { createQuitGuard } = require('./quitguard.cjs');
+const { pageNav } = require('./pagenav.cjs');
 const computerAgent = require('./computeragent.cjs');
 const deviceKey = require('./devicekey.cjs');
 const cuaDriver = require('./cuadriver.cjs');
@@ -1803,6 +1804,19 @@ function createWindow() {
     if (shareId) { openShareWindow(shareId); return { action: 'deny' }; }
     openInBrowser(url);
     return { action: 'deny' };
+  });
+  // A page of a task's files stays at its own address (pagenav.cjs): a navigation it starts in its frame (a script, a
+  // refresh, a form) to anywhere else goes nowhere. A link the person clicks there opens outside through the pane
+  // (web/framehost.ts onOpen); the pane's own loads start from the app's page, which the rule leaves alone.
+  win.webContents.on('will-frame-navigate', (details) => {
+    if (details.isMainFrame) return;
+    let from = '';
+    try {
+      from = details.initiator?.url || '';
+    } catch {
+      // the frame that started it is gone
+    }
+    if (pageNav(from, details.url, false) === 'block') details.preventDefault();
   });
   win.webContents.on('will-navigate', (e, url) => {
     // The start page's buttons (connect.cjs): Retry, "Set up a new server" (the tour's server wizard), Connect (a server
