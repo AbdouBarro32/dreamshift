@@ -80,7 +80,7 @@
       "Use {sites}?"
     ],
     "decision": "Main interface review 2026-12-16, exc-phone-keys / approval.connector",
-    "review": "2026-12-28 (sealed sign-ins, one refresh per sign-in): the claim of a sealed connector sign-in now waits for another approval of the same sign-in and brings its current boxes, on the desktop app, iPhone and Android alike; the phones keep a held sign-in by the server's hold list; unlinked grants and which devices approve sealed credentials are unchanged."
+    "review": "2026-12-28 (what the agent reads about a connector request): the watch-word hit is the server's listener of a sealed connector's key request (connseal), which no longer messages the chat itself; the connector request tells it once, with the same text the waiting call gets. Only server texts to the agent changed; unlinked grants and which devices approve sealed credentials are unchanged."
   },
   "interface.approval.sms": {
     "on": [

@@ -300,6 +300,8 @@ export function accountsOf(person: string): Account[] {
 
 /** The id of a kit connector's account: stable, so its grants survive a restart and a level change back. */
 export const kitAccountId = (connector: string) => `kit_${connector}`;
+/** The kit connector of such an id ('' for another account). */
+export const kitConnectorOf = (accountId: string) => (accountId.startsWith('kit_') ? accountId.slice(4) : '');
 const kitAccount = (connector: string): Account => ({ id: kitAccountId(connector), provider: 'connector', kind: 'connector', email: '', addedAt: 0, connector, write: true });
 
 /** The person's kit connectors at "Asks you", as accounts (`kind: 'connector'`). */
@@ -448,7 +450,7 @@ export function connectorResults(person: string, loginId: string) {
   sweep();
   return load().grants
     .filter((g) => g.person === person && g.linked === loginId)
-    .map((g) => ({ name: g.account.replace(/^kit_/, ''), mode: g.mode, state: g.state }));
+    .map((g) => ({ name: kitConnectorOf(g.account) || g.account, mode: g.mode, state: g.state }));
 }
 
 export function getGrant(grantId: string): Grant | undefined {

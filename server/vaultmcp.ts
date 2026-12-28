@@ -216,6 +216,33 @@ export function parseAnswer(text: string, id: Msg['id']): unknown {
 
 const toolError = (id: Msg['id'], text: string) => ({ jsonrpc: '2.0', id: id ?? null, result: { content: [{ type: 'text', text }], isError: true } });
 
+type Said = { who: string; connector: string; reach: string; until: string; email: string; error: string };
+const CLOSED = 'so this request closed without a decision (not a denial)';
+/** One text per state and end reason of a request, for both ways the agent hears of it: the result of the call that
+ *  waits (a tool call here, `protected_access`) and, when nobody waits, one message (`onGrantChange` in tools.ts;
+ *  `tell`). An access that ran its course, a chat that closed and a request a newer one replaced tell nobody. */
+const SAYS: Record<string, { tell?: true; text: (s: Said) => string }> = {
+  pending: { text: (s) => `${s.connector} asks ${s.who} first: waiting for the approval (${s.reach}) on ${s.who}'s phone or computer. End your turn now with one short line saying so; Dreamshift sends you a message when ${s.who} decides, then call the tool again.` },
+  active: { tell: true, text: (s) => `${s.who} approved ${s.reach} access to ${s.connector} until ${s.until}. Call its tools now.` },
+  denied: { tell: true, text: (s) => `${s.who} denied access to ${s.connector}. Accept it; do not try another way to reach ${s.email || 'it'}.` },
+  error: { tell: true, text: (s) => `${s.who} approved access to ${s.connector}, but the access could not be made: ${s.error} This is not a denial: call its tool again to ask again.` },
+  level: { tell: true, text: (s) => `${s.who} changed the level of ${s.connector}, ${CLOSED}. From this chat's next turn on, ${s.connector} follows its new level (at "Never for agents" it is gone).` },
+  off: { tell: true, text: (s) => `${s.who} set ${s.connector} to "Never for agents", ${CLOSED}. This chat cannot use ${s.connector}.` },
+  team: { tell: true, text: (s) => `${s.who} is no longer on this Bot's team, ${CLOSED}. This chat cannot use ${s.connector}.` },
+  moved: { tell: true, text: (s) => `${s.who} signed ${s.connector} in again on the server, ${CLOSED}. Call its tool again to ask again.` },
+  replaced: { text: (s) => `This request for ${s.connector} closed: the chat has too many open requests. Call its tool again if you still need it.` },
+  task: { text: (s) => `This request for ${s.connector} closed with the chat.` },
+  over: { text: (s) => `The access to ${s.connector} is over. Call the tool again to ask anew.` },
+};
+
+/** What the agent reads about a request as it stands, and whether it is told when no call waits for it. */
+export function grantText(g: Grant, who: string, connector: string, opts: { email?: string; until?: string } = {}): { text: string; tell: boolean } {
+  const key = g.state === 'ended' ? (g.endedBy === 'error' ? 'error' : 'over') : g.state === 'expired' ? (g.endedBy ?? 'task') : g.state;
+  const say = SAYS[key] ?? SAYS.over;
+  const error = (g.error ?? 'unknown error').replace(/[^.!?]$/, '$&.');
+  return { text: say.text({ who, connector, reach: g.mode === 'write' ? 'read and write' : 'read only', until: opts.until ?? '', email: opts.email ?? '', error }), tell: !!say.tell };
+}
+
 /** Google tools whose scopes only an approval with writing carries (Apps Script, Gmail settings: SCOPES in vault.ts),
  *  also when the tool itself only reads: a read approval's token never has them. */
 const GOOGLE_WRITE_SCOPED = /script|gmail_filter/;
@@ -269,14 +296,12 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
     if (!g) {
       // Ask (unless this task asked already: parallel calls share that one request), then wait for the answer.
       const open = pendingGrant(taskId, account.id, mode, personId) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason: callSummary(tool, msg.params?.arguments), minutes: 30 });
-      const after = await waitFor(open.id, WAIT_MS);
-      if (after?.state === 'denied') return toolError(msg.id, `The person denied access to ${connector}. Accept it; do not try another way to reach ${account.kind === 'connector' ? 'it' : account.email}.`);
-      if (after?.state === 'ended' && after.endedBy === 'error') return toolError(msg.id, `The person approved, but the phone could not make the access to ${connector}: ${after.error ?? 'unknown error'} This is not a denial: call the tool again to ask again.`);
-      if (after?.state !== 'active') return toolError(msg.id, `${connector} asks the person first: waiting for their approval on their phone or computer (${mode === 'write' ? 'read and write' : 'read only'}). End your turn now with one short line saying so; Dreamshift sends you a message when they decide, then call the tool again.`);
+      const after = (await waitFor(open.id, WAIT_MS)) ?? open;
+      if (after.state !== 'active') return toolError(msg.id, grantText(after, getPerson(personId)?.name ?? 'The person', connector, { email: account.email }).text);
       g = after;
     }
     const access = accessOf(g.id);
-    if (!access) return toolError(msg.id, `The access to ${connector} is over. Call the tool again to ask anew.`);
+    if (!access) return toolError(msg.id, grantText({ ...g, state: 'ended' }, '', connector).text);
     const r = await toGateway(personId, connector, msg, { id: g.id, token: access.token, mode: g.mode, until: access.until, scope: access.scope, cred: access.cred });
     const result = r.result as { isError?: boolean; content?: { text?: string }[] } | undefined;
     const err = r.error as { message?: string } | undefined;
