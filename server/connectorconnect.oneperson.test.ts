@@ -21,12 +21,15 @@ test('one person: a connector that waits for its key is not connected, and Conne
   (await import('./routes/connectorcatalog.ts')).register(router);
   const server = http.createServer((req, res) => void router.handle(LOCAL_CTX, req, res, new URL(req.url ?? '/', 'http://localhost'))).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/connectors`;
-  const connect = (key: string) => fetch(`${base}/connect`, { method: 'POST', body: JSON.stringify({ id: 'linear', keys: { LINEAR_API_KEY: key } }) }).then(async (r) => [r.status, await r.json()]);
-  assert.deepEqual(await connect('lin_api_one'), [200, { name: 'linear', next: 'done' }]);
-  execFileSync(process.execPath, [path.resolve('kit/bin/dreamshift'), 'secret', 'rm', 'LINEAR_API_KEY']);
-  const row = (await (await fetch(`${base}/catalog?q=linear`)).json()).entries.find((e: { id: string }) => e.id === 'linear');
-  assert.deepEqual([row.connected, row.added], [[], ['linear']]);
-  assert.deepEqual(await connect('lin_api_two'), [200, { name: 'linear', next: 'done' }]);
-  server.close();
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/connectors`;
+    const connect = (key: string) => fetch(`${base}/connect`, { method: 'POST', body: JSON.stringify({ id: 'linear', keys: { LINEAR_API_KEY: key } }) }).then(async (r) => [r.status, await r.json()]);
+    assert.deepEqual(await connect('lin_api_one'), [200, { name: 'linear', next: 'done' }]);
+    execFileSync(process.execPath, [path.resolve('kit/bin/dreamshift'), 'secret', 'rm', 'LINEAR_API_KEY']);
+    const row = (await (await fetch(`${base}/catalog?q=linear`)).json()).entries.find((e: { id: string }) => e.id === 'linear');
+    assert.deepEqual([row.connected, row.added], [[], ['linear']]);
+    assert.deepEqual(await connect('lin_api_two'), [200, { name: 'linear', next: 'done' }]);
+  } finally {
+    server.close();
+  }
 });
