@@ -226,8 +226,9 @@ test('a /compact that writes no compaction ends with the one error, in the engin
   const err = store.getEvents(task.id).find((e) => e.kind === 'error');
   assert.ok(err?.kind === 'error' && / could not compact this conversation: Not enough messages to compact\.$/.test(err.text), JSON.stringify(err));
   assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'compact').length, 0);
-  // Nothing to compact is no fault of Dreamshift: no "Report this error" card, nothing in the Care failure log.
-  await wait(300);
+  // Nothing to compact is no fault of Dreamshift: no "Report this error" card, nothing in the Care failure log. The
+  // settle sets pending and makes any offer in the same step, so both are decided once pending is 'error'.
+  await until('the task waits on the error', () => store.getTask(task.id)?.pending === 'error');
   assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'ask' && e.proposal?.kind === 'bug').length, 0);
   assert.equal(loadCare('sam').failures.filter((f) => f.task === task.id).length, 0);
 });
