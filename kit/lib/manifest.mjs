@@ -61,8 +61,17 @@ export function strayKeys(c, own) {
   const values = [c?.url, ...(c?.args ?? []), ...Object.values(c?.env ?? {}), ...Object.values(c?.headers ?? {})]
   const names = [...new Set(values.filter(x => typeof x === 'string').flatMap(placeholdersIn))]
   if (own) return names.filter(n => !own.has(n))
-  const foreign = c?.source === 'registry' || (c?.source === 'url' && !!c.registryName)
-  return foreign ? names.filter(n => !n.startsWith(FOREIGN_KEY_PREFIX)) : []
+  // An own OAuth app's secret goes to the connector's token endpoint too (clientSecretKey in lib/letters.mjs).
+  const secret = typeof c?.oauthClient?.secret === 'string' ? placeholdersIn(c.oauthClient.secret) : []
+  return foreignMade(c) ? [...new Set([...names, ...secret])].filter(n => !n.startsWith(FOREIGN_KEY_PREFIX)) : []
+}
+
+/**
+ * A saved connector made from an entry from outside: the MCP Registry, an address, or a registry a person added as
+ * the team's (`teamSource`, lib/sources.mjs). Its key names all start with FOREIGN_KEY_PREFIX.
+ */
+export function foreignMade(c) {
+  return c?.source === 'registry' || (c?.source === 'url' && !!c.registryName) || (c?.source === 'team' && !!c.teamSource)
 }
 
 /** Why a saved connector may not start (strayKeys), or null when it may. */
@@ -391,7 +400,7 @@ export function connectorFrom(m, { label = null, email, vars = {}, lenient = fal
   const subMap = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, sub(v)]))
   const s = m.server
   const origin =
-    m.source === 'dreamshift' ? { source: 'recipe', recipe: m.id } : m.source === 'team' ? { source: 'team', manifest: m.registryName, title: m.title } : m.source === 'url' ? { source: 'url', title: m.title } : { source: 'registry', registryName: m.registryName, title: m.title }
+    m.source === 'dreamshift' ? { source: 'recipe', recipe: m.id } : m.source === 'team' ? { source: 'team', manifest: m.registryName, title: m.title, ...(m.teamSource ? { teamSource: m.teamSource } : {}) } : m.source === 'url' ? { source: 'url', title: m.title } : { source: 'registry', registryName: m.registryName, title: m.title }
   if (m.source !== 'dreamshift' && m.registryName && !origin.registryName) origin.registryName = m.registryName
   let c
   if (s.url) {

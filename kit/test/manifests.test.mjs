@@ -345,8 +345,15 @@ test('strayKeys: a saved connector from a registry or an address starts only wit
   assert.equal(strayKeysText('linear', { source: 'recipe', recipe: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer ${LINEAR_API_KEY}' } }), null)
   assert.equal(strayKeysText('acme', { source: 'team', manifest: 'com.acme/tool', type: 'stdio', env: { TOKEN: '${ACME_TOKEN}' } }), null)
   assert.equal(strayKeysText('docs', { source: 'url', type: 'http', url: 'https://docs.example.com/mcp', headers: { 'X-Key': '${DOCS_KEY}' } }), null)
-  // The OAuth app's secret is not filled into the server's values.
-  assert.deepEqual(strayKeys({ source: 'registry', type: 'http', url: 'https://wx.example.com/mcp', oauthClient: { id: 'x', secret: '${ZOOM_OAUTH_CLIENT_SECRET}' } }), [])
+  // A team registry's entry (teamSource) is one from outside too, also for an old saved one of a team file's shape.
+  assert.match(strayKeysText('acme', { source: 'team', manifest: 'com.acme/tool', teamSource: 'https://reg.example.com', type: 'stdio', env: { TOKEN: '${GITHUB_TOKEN}' } }), /\$\{GITHUB_TOKEN\}/)
+  assert.equal(strayKeysText('acme', { source: 'team', manifest: 'com.acme/tool', teamSource: 'https://reg.example.com', type: 'stdio', env: { TOKEN: '${MCP_ACME_TOKEN}' } }), null)
+  const team = { ...fromRegistry({ name: 'com.acme/tool', title: 'Tool', version: '1.0.0', description: 'x', remotes: [{ type: 'streamable-http', url: 'https://tool.example.com/mcp' }] }), source: 'team', teamSource: 'https://reg.example.com' }
+  assert.equal(connectorFrom(team).c.teamSource, 'https://reg.example.com')
+  // The own OAuth app's secret goes to the server's token endpoint: one from outside reads only an MCP_ key for it.
+  assert.deepEqual(strayKeys({ source: 'registry', type: 'http', url: 'https://wx.example.com/mcp', oauthClient: { id: 'x', secret: '${GOOGLE_OAUTH_CLIENT_SECRET}' } }), ['GOOGLE_OAUTH_CLIENT_SECRET'])
+  assert.deepEqual(strayKeys({ source: 'registry', type: 'http', url: 'https://wx.example.com/mcp', oauthClient: { id: 'x', secret: '${MCP_WX_CLIENT_SECRET}' } }), [])
+  assert.deepEqual(strayKeys({ source: 'recipe', recipe: 'zoom', type: 'http', url: 'https://zoom.example.com/mcp', oauthClient: { id: 'x', secret: '${ZOOM_OAUTH_CLIENT_SECRET}' } }), [])
 })
 
 test('catalogEntries: setups with the names they are connected as', () => {

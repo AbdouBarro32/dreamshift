@@ -65,8 +65,10 @@ a key that one of ours or the team's uses and Connect asks for it. Names never c
 them. The values are checked once they are filled in, not one by one: a connector is made only when every `${NAME}`
 left in its address, arguments, env and headers is one of the entry's own keys (with the account's suffix), a var still
 to fill or, in our setups, `HOME` and `TASKDESK_KIT_HOME`; a `$` right before a `{value}` is refused too. A saved
-connector from a registry or an address starts (`taskdesk run`, `taskdesk headers`, the gateway) only when every name
-it fills starts with `MCP_` (`strayKeys` in `kit/lib/manifest.mjs`).
+connector from a registry, an address or a team registry starts (`taskdesk run`, `taskdesk headers`, the gateway) only
+when every name it fills, and its own OAuth app's secret, starts with `MCP_` (`strayKeys` in `kit/lib/manifest.mjs`).
+Two entries can still come to the same key name (`notion-api`'s `KEY`, `notion`'s `API_KEY`): `add` refuses a key name
+another saved connector reads, and says to add it under another name (`--name`).
 Package versions are exact (`kit/test/pinned.test.mjs`).
 
 ### Sign-in kinds
@@ -258,7 +260,7 @@ Details of the server (`server/routes/connectorcatalog.ts`):
 - Connect also takes `app` and `redirect` (as `POST /api/logins/login`). Missing values: 400
   `{ error, plan: { name, kind, keys, vars, missing }, missing: { keys, vars, clientId? } }` (`clientId: true` for an
   `oauth-app` without one). Only key and var names of the plan are taken. The client secret is stored as
-  `<NAME>_CLIENT_SECRET` and handed to `add` as `--client-secret-key`, the only key `add` takes for it
+  `MCP_<NAME>_CLIENT_SECRET` and handed to `add` as `--client-secret-key`, the only key `add` takes for it
   (`clientSecretKey` in `kit/lib/letters.mjs`, also what the agent's brief names). `next: "signin"` comes with `url` (and
   `loopback`, `callbackScheme` like the login route), or `device: "microsoft" | "github"` (the app starts that sign-in
   as today), or `error` when the sign-in cannot start (the connector is added either way); on a computer for one
