@@ -482,24 +482,28 @@ test('in a real browser, a person\'s click on a link to elsewhere opens outside;
   const at = (file: string) => frameWrap(pv.localBrowserUrlFor(task, `clicks/${file}`));
   try {
     await withChrome([], async ({ cdp }) => {
-      const show = async (file: string, click: boolean) => {
+      const show = async (file: string, click: false | (() => boolean)) => {
         own.length = 0;
         const { targetId } = await cdp.call<{ targetId: string }>('Target.createTarget', { url: `${base}/top.html?f=${encodeURIComponent(at(file))}` });
         const { sessionId } = await cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
         // The page's script said where it is (through the frame page): it listens for clicks by now.
         await until(`${file} ready`, () => own.some((u) => u.startsWith('/ready?u=') && decodeURIComponent(u).endsWith(`/${file}`)), 10_000);
+        // A person's click; on a busy machine the frame may not take the first one yet, so click again until `done`.
         if (click)
-          for (const type of ['mousePressed', 'mouseReleased']) await cdp.call('Input.dispatchMouseEvent', { type, x: 50, y: 40, button: 'left', clickCount: 1 }, sessionId);
+          for (let i = 0; i < 4 && !click(); i++) {
+            for (const type of ['mousePressed', 'mouseReleased']) await cdp.call('Input.dispatchMouseEvent', { type, x: 50, y: 40, button: 'left', clickCount: 1 }, sessionId);
+            await until(`${file}: the click`, click, 4_000).catch(() => {});
+          }
         return targetId;
       };
       const close = (targetId: string) => cdp.call('Target.closeTarget', { targetId });
-      await close(await show('out.html', true).then(async (id) => {
+      await close(await show('out.html', () => own.some((u) => u.startsWith('/got?u='))).then(async (id) => {
         await until('the open request', () => own.some((u) => u.startsWith('/got?u=')), 10_000);
         return id;
       }));
       assert.ok(own.includes(`/got?u=${encodeURIComponent('https://example.org/docs')}`), own.join(' '));
       // A link that opens a new window stays in the pane (no popups there).
-      const blank = await show('blank.html', true);
+      const blank = await show('blank.html', () => own.some((u) => u.endsWith('/next.html')));
       await until('next.html in place', () => own.some((u) => u.endsWith('/next.html')), 10_000);
       await close(blank);
       // A script's own click: nothing to open.

@@ -33,6 +33,10 @@ test('a page of a task\'s files always loads inside the frame page, also by the 
   assert.equal(frameWrap(`${O}${t}docs/a.html?x=1#y`, O), wrapped(`${t}docs/a.html?x=1#y`));
   assert.equal(frameWrap(framePlace(`${t}index.html`, `${O}${t}go.html`, O)!, O), wrapped(`${t}go.html`));
   // Another site, another server, a widget's own page: as they are.
-  for (const same of ['https://example.org/a.html', `https://other.example${t}a.html`, `${t}chart.widget.html`, `${O}/s/abc/`])
+  for (const same of ['https://example.org/a.html', `https://other.example${t}a.html`, `${t}chart.widget.html`, `${O}${t}chart.widget.html`, `${O}/s/abc/`])
     assert.equal(frameWrap(same, O), same);
+  // A file named like a widget page further down in the folder is a page of the folder like any other.
+  for (const deep of [`${t}a/preview/AAAAAAAAAAAAAAAAAAAA/x.widget.html`, `${t}a/local-browser/AAAAAAAAAAAAAAAAAAAA/x.widget.html`, `${t}sub/x.widget.html`])
+    assert.equal(frameWrap(deep, O), wrapped(deep), deep);
+  assert.equal(frameWrap(`${O}${t}a/preview/AAAAAAAAAAAAAAAAAAAA/x.widget.html`, O), wrapped(`${t}a/preview/AAAAAAAAAAAAAAAAAAAA/x.widget.html`));
 });

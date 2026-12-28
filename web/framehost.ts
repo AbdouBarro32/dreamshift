@@ -16,7 +16,8 @@ export function isFilePreview(url: string): boolean {
 /** A widget page of a task (the agent's `widget` tool, server/widgetpage.ts): its address means nothing to a person,
  *  so the local browser shows its title instead of an address bar. */
 export function isWidgetPreview(url: string): boolean {
-  return isFilePreview(url) && /^[^?#]*\/(?:local-browser|preview)\/[\w-]{16,40}\/[\w-]{1,64}\.widget\.html(?:[?#]|$)/.test(url);
+  // Right under the token (an address or a path), never a file of that name further down in the folder.
+  return isFilePreview(url) && /^(?:https?:\/\/[^/?#]+)?\/(?:local-browser|preview)\/[\w-]{16,40}\/[\w-]{1,64}\.widget\.html(?:[?#]|$)/.test(url);
 }
 
 /** Where the iframe loads it: a task's files always from this page's own origin (each client reaches the service at

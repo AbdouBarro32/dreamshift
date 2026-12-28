@@ -439,6 +439,14 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
   // Each run has its number: a page that navigates away mid-pick never answers, and a late answer of an old run is dropped.
   const [picking, setPicking] = useState(false);
   const run = useRef(0);
+  // The app put the focus into the frame itself (picking): until the focus comes back to the app, the frame having it
+  // says nothing of a click into the page (onOpen).
+  const codeFocus = useRef(false);
+  useEffect(() => {
+    const back = () => (codeFocus.current = false);
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, []);
   const picked = useRef(0);
   // After each pick (already in the reply box): the comment field right at it (like a comment on a design). ↵ puts the
   // comment next to the element in the reply box, esc or an empty ↵ leaves it without one. Picking goes on until Done,
@@ -495,6 +503,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
     setPicking(true);
     try {
       h.focus();
+      codeFocus.current = true;
       for (;;) {
         const got = await h.pick();
         if (run.current !== mine || !got) break;
@@ -506,13 +515,19 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
         const note = await askNote(got);
         if (run.current !== mine) break;
         if (note) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: got, note } }));
-        setTimeout(() => run.current === mine && h.focus(), 60);
+        setTimeout(() => {
+          if (run.current !== mine) return;
+          h.focus();
+          codeFocus.current = true;
+        }, 60);
       }
     } finally {
       if (run.current === mine) {
         run.current = 0;
         setPicking(false);
       }
+      // The focus goes back to the app, so the next click into the page is one of the person's own again.
+      if (document.activeElement === frameRef.current) frameRef.current?.blur();
     }
   };
   // The frame's page loaded (the iframe's load event, or the frame page's word for each later page: framehost.ts).
@@ -549,16 +564,18 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
       // A link the person clicked to elsewhere: outside, like any link (the page itself stays at its own address).
       // Only right after a click: the page's word alone opens nothing.
       onOpen: (url) => {
-        // Only a web page elsewhere, and only right after a click into this very frame (the frame has the focus then;
-        // a key typed in the app or a click elsewhere in it does not count).
+        // Only a web page elsewhere or a mail link, and only right after a click into this very frame (the
+        // frame has the focus then; a key typed in the app, a click elsewhere in it or the app focusing the frame for
+        // picking does not count).
         let u: URL;
         try {
           u = new URL(url);
         } catch {
           return;
         }
-        if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.origin === location.origin) return;
-        if (navigator.userActivation?.isActive && document.activeElement === frameRef.current) openExternal(u.href);
+        const web = u.protocol === 'http:' || u.protocol === 'https:';
+        if (!(web || u.protocol === 'mailto:') || (web && u.origin === location.origin)) return;
+        if (navigator.userActivation?.isActive && document.activeElement === frameRef.current && !codeFocus.current) openExternal(u.href);
       },
       onPage: (t, said) => {
         // The page says where it is; it could say anything (a javascript: address for Reload or Open). Only an
