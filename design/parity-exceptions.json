@@ -80,7 +80,7 @@
       "Use {sites}?"
     ],
     "decision": "Main interface review 2026-12-16, exc-phone-keys / approval.connector",
-    "review": "2026-12-28 (what the agent reads about a connector request): the watch-word hit is the server's listener of a sealed connector's key request (connseal), which no longer messages the chat itself; the connector request tells it once, with the same text the waiting call gets. Only server texts to the agent changed; unlinked grants and which devices approve sealed credentials are unchanged."
+    "review": "2026-12-28 (what the agent reads about a connector request): a sealed connector's key request (connseal) no longer messages the chat itself, and the connector's row says approved or denied without naming the phone, in the web, iPhone and Android translations alike. Unlinked grants and which devices approve sealed credentials are unchanged."
   },
   "interface.approval.sms": {
     "on": [

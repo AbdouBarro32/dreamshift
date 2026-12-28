@@ -355,21 +355,23 @@ test('a denial on the device denies the task request; closing the task request c
   for (const x of view) if (x.mint) for (const k of ['vault', 'item', 'name', 'box', 'keep']) assert.ok(k in x.mint, `every mint the phone gets has ${k}`);
 });
 
-test('a level change while a call waits ends the wait with its text; a chat that no longer waits gets it once', async () => {
+test('a level change while a call waits ends the wait with its text, and the call again goes by the new level; a chat that no longer waits gets it once', async (t) => {
+  t.after(() => v.setKitAsk('ann', 'gmail', true));
   const owned = () => store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
   const told = (id: string) => store.getEvents(id).flatMap((e) => (e.kind === 'user' && e.by === 'system' ? [e.text] : []));
+  const search = (taskId: string, id: number) => handleVaultMcp(taskId, 'gmail', { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'search_mail', arguments: {} } });
   const waits = owned();
-  const call = handleVaultMcp(waits.id, 'gmail', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_mail', arguments: {} } });
+  const call = search(waits.id, 1);
   await until('the request', () => v.grantsOf('ann').find((x) => x.taskId === waits.id && x.state === 'pending'), 5000);
   const later = owned();
   v.request({ person: 'ann', taskId: later.id, taskTitle: 'x', account: v.kitAccountsOf('ann').find((a) => a.connector === 'gmail')!, reason: 'read mail' });
   v.setKitAsk('ann', 'gmail', false);
   assert.match(JSON.stringify(await call), /ann changed the level of gmail, so this request closed without a decision/);
+  assert.deepEqual(await search(waits.id, 2), { jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: 'ran' }] } });
   await until('the message', () => told(later.id).length > 0, 5000);
   assert.equal(told(later.id).length, 1);
   assert.match(told(later.id)[0], /changed the level of gmail/);
   assert.deepEqual(told(waits.id), []);
-  v.setKitAsk('ann', 'gmail', true);
 });
 
 test('the computer approves the same way; a rotated refresh token is sealed again on the device, in place, without history', async () => {

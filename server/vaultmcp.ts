@@ -11,6 +11,7 @@
 // (POST /u/<person>/grant, loopback, never in a header or a file); a gateway that restarted since asks for it again.
 import { getPerson, isMultiplayer } from './people.ts';
 import { getTask } from './store.ts';
+import { userName } from './settings.ts';
 import type { Task } from './store.ts';
 import { kitText } from './kit.ts';
 import { clipDots } from '../shared/text/clip.ts';
@@ -18,7 +19,7 @@ import { checkHelperHeaders } from './mcpproxy.ts';
 import { gatewayOwned } from './gatewayroute.ts';
 // Sealed connectors link their requests to a key request on the person's devices (its hooks register on import).
 import './connseal.ts';
-import { type Account, type Cred, type Grant, type Mode, accessOf, getGrant, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
+import { type Account, type Cred, type Grant, type Mode, accessOf, getGrant, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, leftAsks, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Tool = { name: string; annotations?: { readOnlyHint?: boolean } };
@@ -226,7 +227,7 @@ const SAYS: Record<string, { tell?: true; text: (s: Said) => string }> = {
   active: { tell: true, text: (s) => `${s.who} approved ${s.reach} access to ${s.connector} until ${s.until}. Call its tools now.` },
   denied: { tell: true, text: (s) => `${s.who} denied access to ${s.connector}. Accept it; do not try another way to reach ${s.email || 'it'}.` },
   error: { tell: true, text: (s) => `${s.who} approved access to ${s.connector}, but the access could not be made: ${s.error} This is not a denial: call its tool again to ask again.` },
-  level: { tell: true, text: (s) => `${s.who} changed the level of ${s.connector}, ${CLOSED}. From this chat's next turn on, ${s.connector} follows its new level (at "Never for agents" it is gone).` },
+  level: { tell: true, text: (s) => `${s.who} changed the level of ${s.connector}, ${CLOSED}. Call its tool again if you still need it; if it is gone or turned off, this chat can no longer use it.` },
   off: { tell: true, text: (s) => `${s.who} set ${s.connector} to "Never for agents", ${CLOSED}. This chat cannot use ${s.connector}.` },
   team: { tell: true, text: (s) => `${s.who} is no longer on this Bot's team, ${CLOSED}. This chat cannot use ${s.connector}.` },
   moved: { tell: true, text: (s) => `${s.who} signed ${s.connector} in again on the server, ${CLOSED}. Call its tool again to ask again.` },
@@ -235,11 +236,13 @@ const SAYS: Record<string, { tell?: true; text: (s: Said) => string }> = {
   over: { text: (s) => `The access to ${s.connector} is over. Call the tool again to ask anew.` },
 };
 
-/** What the agent reads about a request as it stands, and whether it is told when no call waits for it. */
-export function grantText(g: Grant, who: string, connector: string, opts: { email?: string; until?: string } = {}): { text: string; tell: boolean } {
+/** What the agent reads about a request as it stands, and whether it is told when no call waits for it. The person is
+ *  the one whose connector it is (their device approves); '' is the one person of a single-user install. */
+export function grantText(g: Grant, connector: string, opts: { email?: string; until?: string } = {}): { text: string; tell: boolean } {
   const key = g.state === 'ended' ? (g.endedBy === 'error' ? 'error' : 'over') : g.state === 'expired' ? (g.endedBy ?? 'task') : g.state;
   const say = SAYS[key] ?? SAYS.over;
-  const error = (g.error ?? 'unknown error').replace(/[^.!?]$/, '$&.');
+  const who = g.person ? (getPerson(g.person)?.name ?? g.person) : userName();
+  const error = (g.error?.trim() || 'unknown error').replace(/[^.!?]$/, '$&.');
   return { text: say.text({ who, connector, reach: g.mode === 'write' ? 'read and write' : 'read only', until: opts.until ?? '', email: opts.email ?? '', error }), tell: !!say.tell };
 }
 
@@ -270,7 +273,19 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
   if (!task) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown chat' } };
   const v = taskVaults(task).find((x) => x.name === connector);
   const account = v && accountOfConnector(v.person, v.connector);
-  if (!v || !account) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this chat that asks you` } };
+  if (!v || !account) {
+    // The chat's own kit connector that a level change took out of "Asks you" while it asked or had an access: it goes
+    // by its new level, like in the chat's next turn (at "Never for agents" the gateway refuses, with the id of this call).
+    const owner = vaultPersonOf(taskId);
+    if (leftAsks(taskId, owner, connector)) {
+      try {
+        return { ...(await toGateway(owner, connector, msg)), id: msg.id };
+      } catch (e) {
+        return { jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: (e as Error).message } };
+      }
+    }
+    return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this chat that asks you` } };
+  }
   const personId = v.person;
   connector = v.connector;
   const listKey = `${personId}/${connector}`;
@@ -297,11 +312,11 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
       // Ask (unless this task asked already: parallel calls share that one request), then wait for the answer.
       const open = pendingGrant(taskId, account.id, mode, personId) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason: callSummary(tool, msg.params?.arguments), minutes: 30 });
       const after = (await waitFor(open.id, WAIT_MS)) ?? open;
-      if (after.state !== 'active') return toolError(msg.id, grantText(after, getPerson(personId)?.name ?? 'The person', connector, { email: account.email }).text);
+      if (after.state !== 'active') return toolError(msg.id, grantText(after, connector, { email: account.email }).text);
       g = after;
     }
     const access = accessOf(g.id);
-    if (!access) return toolError(msg.id, grantText({ ...g, state: 'ended' }, '', connector).text);
+    if (!access) return toolError(msg.id, SAYS.over.text({ who: '', connector, reach: '', until: '', email: '', error: '' }));
     const r = await toGateway(personId, connector, msg, { id: g.id, token: access.token, mode: g.mode, until: access.until, scope: access.scope, cred: access.cred });
     const result = r.result as { isError?: boolean; content?: { text?: string }[] } | undefined;
     const err = r.error as { message?: string } | undefined;
