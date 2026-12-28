@@ -267,7 +267,9 @@ export type Resolved =
 /** The file a /local-browser/ (or legacy /preview/) address names, after every check, or missing (one answer for all refusals: 404). */
 export function resolveLocalBrowser(pathname: string): Resolved {
   const m = /^\/(?:local-browser|preview)\/([\w-]{16,40})(?:\/(.*))?$/.exec(pathname);
-  if (!m) return { kind: 'missing' };
+  // A slash or backslash written as %2F or %5C: a folder in the file's name, not in its address (what the page may
+  // read goes by the folder of its address, readScope).
+  if (!m || /%(?:2f|5c)/i.test(m[2] ?? '')) return { kind: 'missing' };
   const root = load().find((r) => r.token === m[1]);
   // A widget root has no folder behind it (serveLocalBrowser answers its pages itself).
   if (!root || root.widget) return { kind: 'missing' };
@@ -278,6 +280,9 @@ export function resolveLocalBrowser(pathname: string): Resolved {
     return { kind: 'missing' };
   }
   if (rel.includes('\0') || rel.split('/').includes('..') || secretName(rel)) return { kind: 'missing' };
+  // A name the clients take for a widget's page (`isWidgetPreview` in web/framehost.ts), which has a root of its own:
+  // a file of a folder by that name would show without the frame page.
+  if (/^[\w-]{1,64}\.widget\.html$/.test(rel)) return { kind: 'missing' };
   let realRoot: string;
   let file: string;
   try {
@@ -578,9 +583,10 @@ export function readScope(pathname: string): string {
   // Both schemes written out: a source without one is matched against the scheme of the page or worker it protects
   // (the PDF viewer's worker starts from a `data:` address).
   const at = (p: string) => `http://*:*${p} https://*:*${p}`;
+  const sockets = (p: string) => `ws://*:*${p} wss://*:*${p}`;
   // A form sends only to the page's own token too (a phone shows the page without the frame page around it).
   const own = `/${m[1]}/${m[2]}/`;
-  return `connect-src ${at(policyPath(dir))} ${at(`${own}${LIB_SEGMENT}`)}; form-action ${at(own)}`;
+  return `connect-src ${at(policyPath(dir))} ${sockets(policyPath(dir))} ${at(`${own}${LIB_SEGMENT}`)}; form-action ${at(own)}`;
 }
 let madeSandbox = '';
 /** The policy of a page made here: the shim by its hash (`shimOf` is the same for the life of the process). */

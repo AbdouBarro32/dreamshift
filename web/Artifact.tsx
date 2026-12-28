@@ -549,7 +549,16 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
       // A link the person clicked to elsewhere: outside, like any link (the page itself stays at its own address).
       // Only right after a click: the page's word alone opens nothing.
       onOpen: (url) => {
-        if (navigator.userActivation?.isActive) openExternal(url);
+        // Only a web page elsewhere, and only right after a click into this very frame (the frame has the focus then;
+        // a key typed in the app or a click elsewhere in it does not count).
+        let u: URL;
+        try {
+          u = new URL(url);
+        } catch {
+          return;
+        }
+        if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.origin === location.origin) return;
+        if (navigator.userActivation?.isActive && document.activeElement === frameRef.current) openExternal(u.href);
       },
       onPage: (t, said) => {
         // The page says where it is; it could say anything (a javascript: address for Reload or Open). Only an

@@ -263,7 +263,7 @@ test('a page sends nothing out: everything it loads comes from its own address o
     const dir = file === 'docs/a.txt' ? `/local-browser/${token}/docs/` : `/local-browser/${token}/`;
     const both = (p: string) => [`http://*:*${p}`, `https://*:*${p}`];
     assert.deepEqual([...sources(reads!)], [
-      ['connect-src', [...both(dir), ...both(`/local-browser/${token}/_dreamshift/`)]],
+      ['connect-src', [...both(dir), `ws://*:*${dir}`, `wss://*:*${dir}`, ...both(`/local-browser/${token}/_dreamshift/`)]],
       ['form-action', both(`/local-browser/${token}/`)],
     ], file);
   }
@@ -271,14 +271,25 @@ test('a page sends nothing out: everything it loads comes from its own address o
 
 test('the reads of a page: only its own folder, whatever its name holds', () => {
   const t = 'AbCdEfGhIjKlMnOpQrStUv';
-  assert.equal(pv.readScope(`/local-browser/${t}/docs/a.html`), `connect-src http://*:*/local-browser/${t}/docs/ https://*:*/local-browser/${t}/docs/ http://*:*/local-browser/${t}/_dreamshift/ https://*:*/local-browser/${t}/_dreamshift/; form-action http://*:*/local-browser/${t}/ https://*:*/local-browser/${t}/`);
-  assert.equal(pv.readScope(`/preview/${t}/a.html`), `connect-src http://*:*/preview/${t}/ https://*:*/preview/${t}/ http://*:*/preview/${t}/_dreamshift/ https://*:*/preview/${t}/_dreamshift/; form-action http://*:*/preview/${t}/ https://*:*/preview/${t}/`);
+  assert.equal(pv.readScope(`/local-browser/${t}/docs/a.html`), `connect-src http://*:*/local-browser/${t}/docs/ https://*:*/local-browser/${t}/docs/ ws://*:*/local-browser/${t}/docs/ wss://*:*/local-browser/${t}/docs/ http://*:*/local-browser/${t}/_dreamshift/ https://*:*/local-browser/${t}/_dreamshift/; form-action http://*:*/local-browser/${t}/ https://*:*/local-browser/${t}/`);
+  assert.equal(pv.readScope(`/preview/${t}/a.html`), `connect-src http://*:*/preview/${t}/ https://*:*/preview/${t}/ ws://*:*/preview/${t}/ wss://*:*/preview/${t}/ http://*:*/preview/${t}/_dreamshift/ https://*:*/preview/${t}/_dreamshift/; form-action http://*:*/preview/${t}/ https://*:*/preview/${t}/`);
   // A folder name with characters that would end or split the policy stays one source.
   const odd = pv.readScope("/local-browser/AbCdEfGhIjKlMnOpQrStUv/a;b,c d'(x)/p.html").split('; ')[0]!;
-  assert.equal(odd.split(/\s+/).length, 5, odd);
+  assert.equal(odd.split(/\s+/).length, 7, odd);
   assert.ok(!/[;,]/.test(odd), odd);
   assert.match(odd, /a%3Bb%2Cc%20d%27%28x%29\//);
   assert.equal(pv.readScope('/api/x'), "connect-src 'none'");
+});
+
+test('a slash written as %2F or %5C, or a name the clients take for a widget page, is not a file of a folder', async () => {
+  const dir = path.join(work, 'names');
+  fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sub', 'a.html'), 'x');
+  fs.writeFileSync(path.join(dir, 'chart.widget.html'), 'x');
+  fs.writeFileSync(path.join(dir, 'index.html'), 'x');
+  const site = pv.localBrowserUrlFor(task, 'names/index.html').replace(/index\.html$/, '');
+  assert.equal((await get(`${site}sub/a.html`)).status, 200);
+  for (const bad of ['sub%2Fa.html', 'sub%2fa.html', 'sub%5Ca.html', 'chart.widget.html']) assert.equal((await get(site + bad)).status, 404, bad);
 });
 
 test('the frame page around a page keeps it at its own token, and shows only pages of that token', async () => {

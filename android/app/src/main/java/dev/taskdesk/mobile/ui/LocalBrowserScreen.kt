@@ -307,8 +307,8 @@ fun PreviewScreen(preview: TaskItem.PreviewRef, api: Api?, demo: Boolean, beside
     var marking by remember(preview.url) { mutableStateOf<Mark?>(null) }
     var draft by remember(preview.url) { mutableStateOf<BrowserDraft?>(null) }
     val scope = rememberCoroutineScope()
-    // The files page this WebView judges from while its main frame shows about:, blob: or data: (PageNav.From). Every
-    // load the app does itself goes through `loaded`.
+    // The page this WebView judges its navigations from (PageNav.From): the one that last started loading. Every load the
+    // app does itself goes through `loaded`.
     val navFrom = remember(preview.url, start) { PageNav.From() }
     val web = remember(preview.url, start) {
         if (start == null) null else WebView(ctx).apply {
@@ -337,7 +337,7 @@ fun PreviewScreen(preview: TaskItem.PreviewRef, api: Api?, demo: Boolean, beside
                     val address = r.url.toString()
                     val scheme = r.url.scheme?.lowercase()
                     val isWeb = scheme == "http" || scheme == "https"
-                    when (PageNav.decide(navFrom.page(view.url), address, r.hasGesture())) {
+                    when (PageNav.decide(navFrom.page(), address, r.hasGesture())) {
                         PageNav.Verdict.BLOCK -> return true
                         PageNav.Verdict.OUTSIDE -> {
                             if (!(isWeb && PreviewAddress.isLoopback(address))) runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, r.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -370,7 +370,7 @@ fun PreviewScreen(preview: TaskItem.PreviewRef, api: Api?, demo: Boolean, beside
                     }
                     failed = why; loading = false
                 }
-                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { loading = true; failed = null }
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { loading = true; failed = null; navFrom.started(url) }
                 override fun onPageFinished(view: WebView, url: String?) { loading = false; if (failed == null) refusedRetries = 2 }
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                     current = url?.let(session::toApp) ?: current

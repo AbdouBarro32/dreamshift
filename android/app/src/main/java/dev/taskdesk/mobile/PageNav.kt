@@ -40,22 +40,30 @@ object PageNav {
     }
 
     /**
-     * The page one WebView judges its navigations from. A files page can move its own main frame to about:, blob: or
-     * data:; from there the WebView's address says nothing about where the page came from, so the last files page
-     * counts while one of those shows. `loaded`: the app itself loads an address (only a files page is kept).
+     * The page one WebView judges its navigations from: the page that last started loading in its main frame (`started`,
+     * from onPageStarted; the app's own loads too, `loaded`), never the WebView's address now, which a page changes with
+     * history.pushState without a load. A files page can move its main frame to about:, blob: or data:; from there that
+     * files page counts.
      */
     class From {
+        @Volatile private var shown: String? = null
         @Volatile private var files: String? = null
 
-        fun loaded(address: String?) { files = address?.takeIf(PageNav::isFilesPage) }
+        /** The app itself loads `address`. */
+        fun loaded(address: String?) = started(address)
 
-        /** The page to pass to [decide] while `shown` (the WebView's main frame address) shows. */
-        fun page(shown: String?): String? {
-            if (shown == null) return files
-            val scheme = shown.trimStart().substringBefore(':', "").lowercase()
-            if (scheme == "about" || scheme == "blob" || scheme == "data") return files
-            files = shown.takeIf(PageNav::isFilesPage)
-            return shown
+        /** A page started loading in the main frame. */
+        fun started(address: String?) {
+            shown = address
+            if (!inPlace(address)) files = address?.takeIf(PageNav::isFilesPage)
+        }
+
+        /** The page to pass to [decide]. */
+        fun page(): String? = if (inPlace(shown)) files else shown
+
+        private fun inPlace(a: String?): Boolean {
+            val scheme = a?.trimStart()?.substringBefore(':', "")?.lowercase() ?: return false
+            return scheme == "about" || scheme == "blob" || scheme == "data"
         }
     }
 

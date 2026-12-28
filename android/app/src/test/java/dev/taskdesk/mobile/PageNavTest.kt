@@ -38,25 +38,26 @@ class PageNavTest {
         assertEquals(PageNav.Verdict.OTHER, PageNav.decide(null, "https://example.org/", false))
     }
 
-    // A files page that moved its main frame to about:, blob: or data: is still judged as that files page.
-    @Test fun aFilesPageKeepsCountingBehindAboutBlobAndData() {
+    // Judged from the page that last started loading: not from an address the page set itself (pushState), and a files
+    // page that moved its main frame to about:, blob: or data: is still judged as that files page.
+    @Test fun aFilesPageKeepsCounting() {
         val files = "http://127.0.0.1:5271/local-browser/AbCdEfGhIjKlMnOpQrStUv/index.html"
         val from = PageNav.From()
+        assertEquals(null, from.page())
         from.loaded(files)
+        assertEquals(files, from.page())
         for (shown in listOf("about:blank", "blob:null/6f1c2a7e-0d3b-4f8e-9a51-2b7c4d9e0f13", "data:text/html,hi")) {
-            assertEquals(files, from.page(shown))
-            assertEquals(PageNav.Verdict.BLOCK, PageNav.decide(from.page(shown), "https://example.org/", false))
+            from.started(shown)
+            assertEquals(files, from.page())
+            assertEquals(PageNav.Verdict.BLOCK, PageNav.decide(from.page(), "https://example.org/", false))
         }
-        assertEquals(files, from.page(files))
-        // The app loading another address itself ends it.
+        // A web page that starts ends it; the app loading another address itself too.
+        from.started("https://example.org/a")
+        from.started("data:text/html,hi")
+        assertEquals(null, from.page())
+        from.started(files)
         from.loaded("https://example.org/")
-        assertEquals(null, from.page("about:blank"))
-        assertEquals(PageNav.Verdict.OTHER, PageNav.decide(from.page("about:blank"), "https://example.org/", false))
-        // A files page that shows counts from then on; a web page that shows ends it.
-        from.page(files)
-        assertEquals(files, from.page("about:blank"))
-        from.page("https://example.org/a")
-        assertEquals(null, from.page("data:text/html,hi"))
+        assertEquals(PageNav.Verdict.OTHER, PageNav.decide(from.page(), "https://example.org/", false))
         assertTrue(PageNav.isFilesPage(files))
         assertTrue(!PageNav.isFilesPage("http://127.0.0.1:5271/s/0123456789abcdef/"))
     }

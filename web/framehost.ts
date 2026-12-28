@@ -28,10 +28,21 @@ export function frameSrc(url: string): string {
 /** What the iframe loads for a page of a task's files: the frame page around it (server/localbrowser.ts `framePage`),
  *  which keeps the page at its own address. The address the page is at stays `frameSrc`'s. A widget page has its own
  *  policy and stays as it is. */
-export function frameWrap(src: string): string {
-  const m = /^\/(?:local-browser|preview)\/[\w-]{16,40}\//.exec(src);
-  if (!m || isWidgetPreview(src)) return src;
-  return `${m[0]}_dreamshift/frame.html?u=${encodeURIComponent(src)}`;
+export function frameWrap(src: string, origin: string = typeof location === 'undefined' ? '' : location.origin): string {
+  // A page's own word for where it is comes as a whole address (framePlace): of this server, it is the same page.
+  let p = src;
+  if (!src.startsWith('/')) {
+    try {
+      const u = new URL(src);
+      if (u.origin !== origin) return src;
+      p = u.pathname + u.search + u.hash;
+    } catch {
+      return src;
+    }
+  }
+  const m = /^\/(?:local-browser|preview)\/[\w-]{16,40}\//.exec(p);
+  if (!m || isWidgetPreview(p)) return src;
+  return `${m[0]}_dreamshift/frame.html?u=${encodeURIComponent(p)}`;
 }
 
 /**

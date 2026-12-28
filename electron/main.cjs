@@ -1808,11 +1808,21 @@ function createWindow() {
   // A page of a task's files stays at its own address (pagenav.cjs): a navigation it starts in its frame (a script, a
   // refresh, a form) to anywhere else goes nowhere. A link the person clicks there opens outside through the pane
   // (web/framehost.ts onOpen); the pane's own loads start from the app's page, which the rule leaves alone.
+  // Judged from the page each frame last loaded, not from its address now (history.pushState changes that without a
+  // load); about:, blob: and data: in place of a page of a task's files are still judged as that page.
+  const loaded = new Map();
+  const frameKey = (f) => `${f.processId}:${f.routingId}`;
+  win.webContents.on('did-frame-navigate', (_e, url, _code, _text, _main, processId, routingId) => {
+    const key = `${processId}:${routingId}`;
+    if (/^(?:about|blob|data):/i.test(url) && pageNav(loaded.get(key) ?? '', url, false) === 'stay') return;
+    loaded.set(key, url);
+  });
   win.webContents.on('will-frame-navigate', (details) => {
     if (details.isMainFrame) return;
     let from = '';
     try {
-      from = details.initiator?.url || '';
+      const f = details.initiator;
+      from = (f && loaded.get(frameKey(f))) || f?.url || '';
     } catch {
       // the frame that started it is gone
     }
