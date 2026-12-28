@@ -252,7 +252,7 @@ test('a manager round that stopped at a usage limit or an error does not count a
     inbox.setAuto(null, { on: true });
     inbox.startBatch(null, [t.id]);
     const now = Date.now();
-    updateTask(mgr, { status: 'input', pending, limitResetsAt: pending === 'limit' ? now + 600_000 : null });
+    updateTask(mgr, { status: 'input', pending, turnStartedAt: now, limitResetsAt: pending === 'limit' ? now + 600_000 : null });
     const held = await manager.managerRound(null, now);
     const { sortedId, researching } = inbox.findThread(null, t.id)!;
     const atReset = await manager.managerRound(null, now + 600_001);

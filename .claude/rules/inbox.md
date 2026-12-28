@@ -41,7 +41,7 @@ Gmail gives each mail part's own bytes: a text part reads in the charset its Con
 
 Mail text comes from anyone who can write to the person, and on a computer with one person the sync reads it inside the service: `htmlToText` in `kit/lib/inboxsync.mjs` takes time in step with the mail's size (no regex that searches the rest of the mail again for each opener that is never closed) and reads at most the first 2 MB of a mail's HTML (`MAX_HTML_READ`). Tests `bodyOf` in `kit/test/inboxsync.test.mjs`.
 
-The Inbox manager's round counts as looked at only when its turn worked through it (`managerTurnEnded` in `server/inboxmanager.ts`, at the turn's end and at the next round): after a usage limit, an error or a Stop its conversations go back into the queue, and no round goes out before the reset, else for an hour (`restsUntil`). Test in `server/inbox.test.ts`.
+The Inbox manager's round counts as looked at only when its turn worked through it (`managerTurnEnded` in `server/inboxmanager.ts`, at the turn's end and at the next round): after a usage limit, an error or a Stop its conversations go back into the queue, and no round goes out before the reset, else for an hour from the failed turn's start (`restsUntil`; none after a Stop). Test in `server/inbox.test.ts`.
 
 A conversation's subject and the names of its people are one line (`line` in `server/inbox.ts`): a mail header's encoded word can decode to a line break, and the agents read both inside Dreamshift's own text (the manager's round, a conversation's instructions), where another line would look like Dreamshift's. Test in `server/inbox.test.ts`.
 

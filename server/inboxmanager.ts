@@ -151,26 +151,31 @@ export function stopManager(person: string | null) {
   const id = managerTaskId(person);
   const t = id ? getTask(id) : undefined;
   if (t && busy(t)) stop(t.id);
-  endBatch(person);
+  closeRound(person, true);
 }
 
 /** The manager's turn stopped before it worked through its round: an error or a usage limit (or a stop the app handles
  *  as one; `stuckReason`), or a Stop. */
 const didNotWork = (t: Task | undefined) => !!t && (!!stuckReason(t) || t.pending === 'stopped');
 
-/** No round before the usage limit resets, else for an hour after the error or limit (as runner.ts waits when no reset
- *  is known). */
+/** No round before the usage limit resets, else for an hour from the failed turn's start (as runner.ts waits when no
+ *  reset is known; not from updatedAt, which a look at the chat or another model moves). */
 function restsUntil(t: Task): number {
-  const stuck = stuckReason(t);
-  return !stuck ? 0 : t.pending === 'limit' && t.limitResetsAt ? t.limitResetsAt : stuck.since + 3_600_000;
+  if (!stuckReason(t)) return 0;
+  return t.pending === 'limit' && t.limitResetsAt ? t.limitResetsAt : (t.turnStartedAt ?? t.updatedAt) + 3_600_000;
 }
 
 /** The manager's turn ended (runner.ts afterTurn, or the next round once it is idle): its round is done. Its
  *  conversations count as looked at only when the turn worked through them; else they go back into the queue. */
 export function managerTurnEnded(person: string | null, now = Date.now()) {
+  const id = managerTaskId(person);
+  closeRound(person, !didNotWork(id ? getTask(id) : undefined), now);
+}
+
+/** endBatch that never throws out of a turn's end or a sync (an inbox file that cannot be written). */
+function closeRound(person: string | null, read: boolean, now = Date.now()) {
   try {
-    const id = managerTaskId(person);
-    endBatch(person, now, !didNotWork(id ? getTask(id) : undefined));
+    endBatch(person, now, read);
   } catch (e) {
     console.error(`[inbox-manager] ${person ?? 'this computer'}: ${(e as Error).message}`);
   }
