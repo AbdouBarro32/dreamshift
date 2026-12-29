@@ -22,10 +22,13 @@ final class NewChatDraftUITests: XCTestCase {
         // The last row, under the keyboard: a swipe up closes it (the form dismisses it interactively) and scrolls there.
         reveal(runsOn, in: app)
         XCTAssertTrue(runsOn.isHittable, "Runs on row")
+        // A row of the pushed list: any element whose label starts with the place's name (a row's label is the whole
+        // PlaceRowLabel, "Build server, 29 GB, 0", and the picker may expose it as a cell rather than a button).
+        let build = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Build server")).firstMatch
         runsOn.tap()
-        // A row's label is the whole PlaceRowLabel ("Build server, 29 GB, 0").
-        let build = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Build server")).firstMatch
-        XCTAssertTrue(build.waitForExistence(timeout: 10), "the place list")
+        // A first tap while the box still has the keyboard can only end the editing: tap again if the list did not come.
+        if !build.waitForExistence(timeout: 5), runsOn.exists, runsOn.isHittable { runsOn.tap() }
+        XCTAssertTrue(build.waitForExistence(timeout: 10), "the place list; on screen:\n\(String(app.debugDescription.prefix(6000)))")
         build.tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "back on New chat")
         XCTAssertTrue(box.exists, "the draft is still in the box")
