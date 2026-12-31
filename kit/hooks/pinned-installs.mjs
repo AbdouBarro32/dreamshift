@@ -13,7 +13,7 @@
 //   npm i PKG / yarn add PKG / bun add PKG (adds to a project without a release-age guard) → name@x.y.z
 //   uvx PKG, uv tool install PKG, pipx install|run PKG, pip install PKG / uv pip install PKG → PKG@x.y.z or PKG==x.y.z
 //   (uvx/uv tool: --from PKG and every --with PKG too)
-//   curl|wget … | sh|bash|zsh|python|node|perl|ruby                                                   → download, read, then run
+//   curl|wget … | anything but a data tool (jq, tail, grep, tee, sha256sum …) or an interpreter running a script file → download, read, then run
 // Not checked: installs from a lockfile (pnpm/npm ci, `pnpm install`, `pip install -r`), `pnpm add` (pnpm's own
 // minimumReleaseAge guards it), local paths and git URLs, apt (the distribution's signed archive).
 //
@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BEFORE } from './merge-needs-green.mjs'
+import { pipesDownloadIntoRunner } from '../lib/pipedownload.mjs'
 
 export const MIN_DAYS = Number(process.env.TASKDESK_KIT_MIN_RELEASE_DAYS ?? 3)
 
@@ -190,32 +191,10 @@ export function check(call) {
   py('pipx', String.raw`pipx\s+(?:install|run)\s+`, true)
   py('pip install', String.raw`(?:uv\s+)?pip3?\s+install\s+`, false)
   py('python -m pip install', String.raw`python3?\s+-m\s+pip\s+install\s+`, false)
-  // Install scripts piped straight into an interpreter that takes its program from the pipe.
-  for (const m of cmd.matchAll(new RegExp(AT + String.raw`(?:curl|wget)\b[^\n;&]*`, 'g'))) {
-    if (m[0].split('|').slice(1).some(readsProgramFromPipe)) {
-      loose.push('curl … | sh')
-      break
-    }
-  }
+  // A download piped into something that could run it: refused unless the stage is a known data tool or an
+  // interpreter running a script file (kit/lib/pipedownload.mjs).
+  if (pipesDownloadIntoRunner(cmd)) loose.push('curl … | sh')
   return { loose, pinned }
-}
-
-// The interpreters that run what is piped into them, and the flags that hand them their program as an argument.
-const CODE_FLAGS = { sh: ['-c'], python: ['-c'], node: ['-e', '-p', '--eval', '--print'], perl: ['-e', '-E'], ruby: ['-e'] }
-// python -m runs any module, and some (code, runpy) run stdin: only the JSON readers are data.
-const DATA_ONLY_MODULES = new Set(['json', 'json.tool'])
-/** One stage after a pipe: does the interpreter read its program from stdin (no script, `-`, /dev/stdin, a flag we do not know)? */
-function readsProgramFromPipe(stage) {
-  const m = /^\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:ba|z|da)?(sh)|(python)\d*(?:\.\d+)*|(node)|(perl)|(ruby))(?![\w.-])(.*)$/s.exec(stage)
-  if (!m) return false
-  const kind = m[1] || m[2] || m[3] || m[4] || m[5]
-  const [first, second] = m[6].trim().split(/\s+/)
-  if (!first) return true
-  if (CODE_FLAGS[kind].includes(first)) return false
-  if (kind === 'python' && first === '-m') return !DATA_ONLY_MODULES.has(second)
-  if (first.startsWith('-') || /^\d*[<>&]/.test(first)) return true
-  // A script file is data on the pipe; a path that is stdin itself is not.
-  return /(?:^|\/)(?:dev|proc)\/|\.\./.test(first.replace(/^['"]|['"]$/g, ''))
 }
 
 /** When this exact version came out (ms), or null when the registry cannot say. */
